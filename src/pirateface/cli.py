@@ -580,6 +580,8 @@ def _main():
 
     if args.hf_first:
         os.environ["PF_HF_FIRST"] = "1"
+    if args.accept_terms:
+        os.environ["PF_ACCEPT_TERMS"] = args.accept_terms
     if args.files:
         # One file at a time: allow_patterns is a glob, so "model[1].bin" would also match other names, and a
         # pattern that matches nothing is not an error there. This names the file it cannot find instead.

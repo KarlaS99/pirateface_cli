@@ -2,6 +2,7 @@
 
 import contextlib
 import functools
+import inspect
 import json
 import time
 import urllib.error
@@ -42,10 +43,16 @@ def _site_answer(fetch):
     """The memo policy for site answers: an answer is kept for the process, an outage never is. An outage
     (fetch raising Unreachable) starts the UNREACHABLE_FOR latch, during which uncached calls fail fast."""
     answers = {}
+    sig = inspect.signature(fetch)
 
     @functools.wraps(fetch)
     def answer(*args, **kwargs):
-        memo_key = (args, tuple(sorted(kwargs.items())))
+        # Bind the call once, and normalize to the full signature with defaults filled in, so that the
+        # same request written two ways (e.g. lookup(repo, None, accept_terms=x) vs
+        # lookup(repo, accept_terms=x)) shares one cache entry.
+        bound = sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+        memo_key = tuple(sorted(bound.arguments.items()))
         if memo_key not in answers:
             if time.monotonic() < _down_until:
                 raise Unreachable(f"could not reach {API}")
@@ -89,28 +96,22 @@ def _get_json(path, timeout, key=None, parse=json.loads):
 
 
 def _key_headers():
-    """The Authorization header of the saved account key, same-origin only (NO_REDIRECTS is enforced by the
-    opener), or None when there is no key to send. Never prompts."""
+    """The Authorization header of the saved account key, or None when there is no key to send. The header
+    is only attached to same-origin requests (see _authorized_get); never prompts."""
     key = _read_key()
     return {"Authorization": f"Bearer {key}"} if key else None
-
-
-def _error_message(body):
-    """The site's own JSON error text ({"error": "..."}), or None when the body is not that JSON."""
-    try:
-        answer = json.loads(body)
-    except Exception:
-        return None
-    if isinstance(answer, dict) and isinstance(answer.get("error"), str) and answer["error"].strip():
-        return answer["error"]
-    return None
 
 
 def _authorized_get(path, timeout, *, headers=None, limit=None, accept_terms=None):
     """(HTTP status, body) of path. When accept_terms is given, the flag is sent on the first request:
     the server records the acceptance on a match and serves the answer. A 401 is never retried (it is a
-    missing or invalid key, and the parameter cannot change it)."""
+    missing or invalid key, and the parameter cannot change it).
+
+    Authorization is only attached to requests to the same origin: a server answer that names an absolute
+    or protocol-relative torrent URL (e.g. a compromised or buggy body) must never carry the key."""
     url = urllib.parse.urljoin(API, path)
+    if headers and urllib.parse.urlsplit(url)[:2] != urllib.parse.urlsplit(API)[:2]:
+        headers = None
     if accept_terms:
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)

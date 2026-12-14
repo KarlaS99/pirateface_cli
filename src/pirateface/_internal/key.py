@@ -12,4 +12,8 @@ KEY_FILE = Path(CONFIG or Path.home() / ".config") / "pirateface" / "key"
 
 def read_key():
     """The saved account key, or None. Never prompts."""
-    return os.environ.get("PIRATEFACE_KEY") or (KEY_FILE.read_text().strip() if KEY_FILE.exists() else "") or None
+    try:
+        key = os.environ.get("PIRATEFACE_KEY") or (KEY_FILE.read_text().strip() if KEY_FILE.exists() else "")
+    except OSError:
+        return None
+    return key or None

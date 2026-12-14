@@ -160,7 +160,7 @@ def _license_message(status, error, repo, accept_terms=None):
     (a 401 tells the user to set the key, a 403 to rerun with --accept-terms), and the generic
     web-URL fallback otherwise. With accept_terms already passed and the listing still gated, the flag is
     not the missing piece -- it was refused -- so no "rerun with --accept-terms" loop is printed."""
-    if not error:
+    if not isinstance(error, str) or not error.strip():
         return f"accept the license terms at {API}/{repo}"
     if status == 401:
         return f"{error} Set PIRATEFACE_KEY from {API}/settings and rerun."

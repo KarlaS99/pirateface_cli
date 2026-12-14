@@ -5,6 +5,7 @@ import contextvars
 import functools
 import hashlib
 import inspect
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -111,6 +112,11 @@ def _remember_repo(outer):
     return wrapper
 
 
+def _accept_terms():
+    """The terms id the download CLI placed in the environment, or None."""
+    return os.environ.get("PF_ACCEPT_TERMS") or None
+
+
 def _from_torrent(filename, etag, dest):
     repo_type, repo_id = _repo.get()
     if repo_id is None or repo_type not in (None, "model"):
@@ -126,7 +132,12 @@ def _from_torrent(filename, etag, dest):
         if isinstance(e, api.Unreadable):
             transport.report_unreadable(repo_id, "trying the cached index")
         return _from_index(repo_id, filename, dest, etag, answered)
-    src = torrent.fetch_file(repo_id, filename, config.PF_ONLY_STALL_TIMEOUT if pf_only else config.STALL_TIMEOUT)
+    src = torrent.fetch_file(
+        repo_id,
+        filename,
+        config.PF_ONLY_STALL_TIMEOUT if pf_only else config.STALL_TIMEOUT,
+        accept_terms=_accept_terms(),
+    )
     if not _place_checked(src, dest, etag):
         raise ValueError("torrent copy didn't match Hugging Face's fingerprint")
     ui.from_swarm(filename, src.stat().st_size, "Pirate Face" if pf_only else "Hugging Face")
@@ -183,7 +194,7 @@ def _from_index(repo_id, filename, dest, etag, answered=None):
     try:
         # Hugging Face can take the file if the swarm stalls, unless the index stood in for it.
         stall = config.PF_ONLY_STALL_TIMEOUT if answered else config.STALL_TIMEOUT
-        src = torrent.fetch_file(repo_id, filename, stall, magnet=entry.magnet)
+        src = torrent.fetch_file(repo_id, filename, stall, magnet=entry.magnet, accept_terms=_accept_terms())
     except torrent.NotInTorrent:
         # The repo is in the index but its torrent carries only part of it: say so, before Hugging Face
         # ends up filling the rest.

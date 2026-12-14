@@ -71,7 +71,7 @@ def _handle(repo_id, resume=None, magnet=None, where=None, accept_terms=None):
         magnet = _lookup_magnet(repo_id, accept_terms)
         if magnet is None:
             raise Unavailable()
-    atp, saved = _torrent_params(repo_id, magnet, resume, cache_list=not from_index)
+    atp, saved = _torrent_params(repo_id, magnet, resume, cache_list=not from_index, accept_terms=accept_terms)
     h = _get_session().add_torrent(atp)
     _wait_for_metadata(repo_id, h)
     _check_listing(repo_id, h, saved)
@@ -101,7 +101,7 @@ def _choose_by_piece(h):
     h.prioritize_pieces([0] * h.torrent_file().num_pieces())
 
 
-def _revive_if_finished(repo_id, h, magnet):
+def _revive_if_finished(repo_id, h, magnet, accept_terms=None):
     """Re-add a finished handle (with resume data, so nothing is re-hashed), only while no other fetch
     is using it; otherwise return h as-is. A "finished" torrent drops its web seed, so the next file
     never gets bytes."""
@@ -114,4 +114,4 @@ def _revive_if_finished(repo_id, h, magnet):
         return h
     resume = alerts.resume_data(h)
     _forget(repo_id, h)
-    return _handle(repo_id, resume, magnet=magnet)
+    return _handle(repo_id, resume, magnet=magnet, accept_terms=accept_terms)

@@ -12,19 +12,20 @@ from pirateface.client.torrent.session import _get_session
 from pirateface.client.torrent.state import CACHE_DIR, _remember
 
 
-def _torrent_params(repo_id, magnet, resume, cache_list=True):
+def _torrent_params(repo_id, magnet, resume, cache_list=True, accept_terms=None):
     """(params, saved): add_torrent params with the cached file list and any resume data folded in, and
     the .torrent path the file list is cached to (a magnet alone needs a live peer to get it).
 
     cache_list is False when the caller supplied the magnet: the site it would ask is exactly what may be
-    unreachable on that path, and the magnet is authoritative.
+    unreachable on that path, and the magnet is authoritative. accept_terms is sent on the .torrent
+    fetch when the site gates it on terms acceptance.
     """
     atp = lt.parse_magnet_uri(magnet)
     atp.save_path = str(CACHE_DIR)
     atp.flags |= lt.torrent_flags.default_dont_download
     saved = CACHE_DIR / "torrents" / f"{atp.info_hashes.v1}.torrent"
     if not saved.exists() and cache_list:
-        _save_torrent_file(repo_id, saved, str(atp.info_hashes.v1))
+        _save_torrent_file(repo_id, saved, str(atp.info_hashes.v1), accept_terms=accept_terms)
     if saved.exists():
         try:
             atp.ti = lt.torrent_info(str(saved))
@@ -61,9 +62,9 @@ def _cache_file_list(saved, h):
         write_bytes(saved, lt.bencode({"info": lt.bdecode(h.torrent_file().info_section())}))
 
 
-def _save_torrent_file(repo_id, saved, infohash):
+def _save_torrent_file(repo_id, saved, infohash, accept_terms=None):
     try:
-        data = api.torrent_file(repo_id)
+        data = api.torrent_file(repo_id, accept_terms=accept_terms)
     except api.Unreachable:
         return  # the magnet still works; file list can come from peers
     except api.LicenseRequired:

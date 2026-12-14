@@ -32,14 +32,14 @@ __all__ = [
 ]
 
 
-def swarm_files(repo_id, magnet=None, where=None):
+def swarm_files(repo_id, magnet=None, where=None, accept_terms=None):
     """(path, size) for each real file in the repo's torrent, BEP 47 pad files left out.
 
     Opens (or reuses) the handle, so this is how a caller finds out what a swarm actually carries before
     promising a download from it: a repo can be in the index while its torrent holds only some files.
     """
     with _setup_lock(repo_id):
-        h = _handle(repo_id, magnet=magnet, where=where)
+        h = _handle(repo_id, magnet=magnet, where=where, accept_terms=accept_terms)
         ti = h.torrent_file()
         fs = ti.files()
         return [(_relative(ti, i), fs.file_size(i)) for i in real_files(fs)]
@@ -52,10 +52,10 @@ def save_torrent(path, repo_id=None, magnet=None, accept_terms=None):
     write_bytes(path, lt.bencode({"info": lt.bdecode(h.torrent_file().info_section())}))
 
 
-def fetch_file(repo_id, filename, stall_timeout=config.STALL_TIMEOUT, magnet=None):
+def fetch_file(repo_id, filename, stall_timeout=config.STALL_TIMEOUT, magnet=None, accept_terms=None):
     with _setup_lock(repo_id):
-        h = _handle(repo_id, magnet=magnet)
-        h = _revive_if_finished(repo_id, h, magnet)
+        h = _handle(repo_id, magnet=magnet, accept_terms=accept_terms)
+        h = _revive_if_finished(repo_id, h, magnet, accept_terms=accept_terms)
 
         ti = h.torrent_file()
         i = _file_index(ti, filename)
