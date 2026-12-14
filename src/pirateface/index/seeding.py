@@ -15,6 +15,8 @@ def add_newest(mine):
         data = api.torrent_file(INDEX_REPO)
     except api.Unreachable:  # the site is down: nothing to add this time
         data = None
+    except api.LicenseRequired:  # a gate, not an outage: nothing to add this time
+        data = None
     if not data:
         print(f"    Magnet index: could not get the newest build from {API}; trying again next run.")
         return

@@ -285,7 +285,10 @@ def _listings(repos, blobs, snapshots):
                 answer = api.lookup(repo, quant) if quant else base
                 if not answer.found:
                     continue
-                data = api.torrent_file(repo, quant)
+                try:
+                    data = api.torrent_file(repo, quant)
+                except api.LicenseRequired:
+                    continue  # a gated listing: the cached match can't be seeded from it
                 if not data:
                     continue
                 try:

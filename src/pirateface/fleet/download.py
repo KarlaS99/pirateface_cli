@@ -49,6 +49,8 @@ def _torrent_params(model):
         data = api.torrent_file(model.repo_id)
     except api.Unreachable:
         data = None
+    except api.LicenseRequired:
+        data = None  # a gate the site may lift later; the magnet still works without the pinned file list
     if data:
         with contextlib.suppress(RuntimeError):
             ti = lt.torrent_info(data)

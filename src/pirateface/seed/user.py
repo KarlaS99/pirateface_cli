@@ -2,18 +2,14 @@
 
 import contextlib
 import getpass
-import os
 import re
 import sys
-from pathlib import Path
 
+from pirateface._internal.key import KEY_FILE, read_key
 from pirateface.client import api
 from pirateface.config import API, MAX_UPLOAD_BYTES, TORRENT_OVERSIZE_MESSAGE
 from pirateface.seed import clients
 
-# %APPDATA% on Windows, else $XDG_CONFIG_HOME or ~/.config (where package.sh kept it).
-CONFIG = os.environ.get("APPDATA") if os.name == "nt" else os.environ.get("XDG_CONFIG_HOME")
-KEY_FILE = Path(CONFIG or Path.home() / ".config") / "pirateface" / "key"
 YES = False  # -y: never prompt. Set by command.run and restore.run.
 
 
@@ -64,11 +60,6 @@ def load_key():
         KEY_FILE.chmod(0o600)
     print(f"    Saved to {KEY_FILE}")
     return key
-
-
-def read_key():
-    """The saved account key, or None. Never prompts."""
-    return os.environ.get("PIRATEFACE_KEY") or (KEY_FILE.read_text().strip() if KEY_FILE.exists() else "") or None
 
 
 SEEDING_TRACKER = re.compile(r"^https?://[^ ]+:6970/[^ ]+/announce$")

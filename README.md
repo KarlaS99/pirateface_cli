@@ -22,9 +22,11 @@ Anything that downloads through HF (transformers, diffusers, `hf download`) now 
 
 ```sh
 pf download org/model      # download into the Hugging Face cache (--local-dir DIR for a folder)
+                            # (--accept-terms TERMS_ID if the listing is terms-gated)
 pf download magnet|infohash  # raw target: the magnet's own trackers and web seeds (bare infohash: DHT only)
 pf download org/model --file config.json  # one file only, repeatable (--no-upload, --no-dht, --max-download-rate 20)
 pf seed org/model [FOLDER] # seed a model, submitting it after seeding if Pirate Face doesn't list it
+                            # (--accept-terms TERMS_ID if the listing is terms-gated)
 pf seed magnet|infohash FOLDER # raw target: magnet trackers/web seeds / bare infohash DHT only; FOLDER required, no submit
 pf seed --hf-cache          # every complete model in the Hugging Face cache, asking per model
 pf seed --from-cache        # seed already-listed torrents from cached files (qBittorrent)

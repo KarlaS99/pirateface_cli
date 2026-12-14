@@ -144,12 +144,12 @@ def _file_path(value):
     return value
 
 
-def _save_torrent(torrent, target, repo_id):
+def _save_torrent(torrent, target, repo_id, accept_terms=None):
     """Write the .torrent the download used, when the caller asked for it; nothing else changes."""
     if not target:
         return
     try:
-        torrent.save_torrent(target, repo_id)
+        torrent.save_torrent(target, repo_id, accept_terms=accept_terms)
     except torrent.Unavailable:
         print("[pirateface] no .torrent saved: this repo has no swarm", file=sys.stderr)
 
@@ -231,6 +231,11 @@ def _main():
     d.add_argument("--local-dir", help="put the files in this folder instead of the Hugging Face cache")
     d.add_argument("--hf-first", action="store_true", help="Hugging Face first, the swarm only when it fails")
     d.add_argument(
+        "--accept-terms",
+        metavar="TERMS_ID",
+        help="accept the listing's license terms before the swarm (from the site's 403 error message)",
+    )
+    d.add_argument(
         "--file",
         dest="files",
         action="append",
@@ -291,6 +296,11 @@ def _main():
         "the folder that holds the torrent's top folder",
     )
     model.add_argument("--revision", help="commit the files came from (default: Hugging Face's, when the hashes match)")
+    model.add_argument(
+        "--accept-terms",
+        metavar="TERMS_ID",
+        help="accept the listing's license terms (from the site's 403 error message) before the swarm for this repo",
+    )
     model.add_argument(
         "--hashing-threads",
         type=_hashing_threads,
@@ -583,7 +593,7 @@ def _main():
                 sys.exit(f"error: {args.repo_id} has no file {name}")
             except Exception as e:  # not an OSError-only path: huggingface_hub raises httpx2 errors
                 sys.exit(f"error: {e}")
-        _save_torrent(torrent, args.save_torrent, args.repo_id)
+        _save_torrent(torrent, args.save_torrent, args.repo_id, args.accept_terms)
         ui.download_summary()
         print("\n".join(paths))
         ui.star_hint()
@@ -593,7 +603,7 @@ def _main():
         path = snapshot_download(args.repo_id, revision=args.revision, local_dir=args.local_dir)
     except Exception as e:  # not an OSError-only path: huggingface_hub raises httpx2 errors
         sys.exit(f"error: {e}")
-    _save_torrent(torrent, args.save_torrent, args.repo_id)
+    _save_torrent(torrent, args.save_torrent, args.repo_id, args.accept_terms)
     ui.download_summary()
     print(path)
     ui.star_hint()

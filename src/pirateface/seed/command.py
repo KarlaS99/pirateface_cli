@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -154,7 +155,20 @@ def _torrent_entry_sizes(info):
     return sizes
 
 
-def _quant_holds(repo, src, q):
+def _license_message(status, error, repo):
+    """The one actionable sentence for a license refusal: the site's own JSON error text when it had one
+    (a 401 tells the user to set the key, a 403 to rerun with --accept-terms), and the generic
+    web-URL fallback otherwise."""
+    if not error:
+        return f"accept the license terms at {API}/{repo}"
+    if status == 401:
+        return f"{error} Set PIRATEFACE_KEY from {API}/settings and rerun."
+    terms_id = re.search(r"accept_terms=([^&\s\"')<>]+)", error)
+    hint = f"rerun with --accept-terms {terms_id.group(1)}" if terms_id else "rerun with --accept-terms <terms_id>"
+    return f"{error} {hint}."
+
+
+def _quant_holds(repo, src, q, accept_terms=None):
     """True, False or None: whether src holds the contents this quant publishes. False when a shared file's
     size disagrees with the candidate .torrent's file entry or the candidate .torrent's piece hashes disagree;
     None when nothing here can tell the candidates apart (no hashes a file's bytes can reproduce). A match on
@@ -164,7 +178,14 @@ def _quant_holds(repo, src, q):
     shared = [p for p in listed if WEIGHT.search(p) and (src / p).is_file()]
     if not shared:
         return None
-    data = api.torrent_file(repo, q["quant"])
+    try:
+        data = (
+            api.torrent_file(repo, q["quant"], accept_terms=accept_terms)
+            if accept_terms
+            else api.torrent_file(repo, q["quant"])
+        )
+    except api.LicenseRequired:
+        return None  # a gated .torrent cannot settle this tie
     if not data:
         return None
     try:
@@ -185,12 +206,12 @@ def _quant_holds(repo, src, q):
         return None
 
 
-def matching_quant(repo, src):
+def matching_quant(repo, src, accept_terms=None):
     """The listed quant whose weight files src has most of, or None for the default torrent.
     A revision can have one torrent per quant (say UD-Q8_K_XL and UD-IQ4_XS). Two listed revisions can also
     share a quant's filenames with different contents: a tie in the counts is settled by the candidates'
     own piece hashes, and a tie the hashes cannot settle keeps the list order."""
-    answer = api.lookup_soft(repo)  # an outage becomes None; the .torrent fetch reports it
+    answer = api.lookup_soft(repo, accept_terms=accept_terms)  # an outage becomes None; the .torrent fetch reports it
     quants = (answer.entry.get("quants") or []) if answer and answer.found else []
     held = [(q, weights(src, [f["path"] for f in q["files"]])) for q in quants]
     best = max((w for _, w in held), key=len, default=set())
@@ -199,7 +220,7 @@ def matching_quant(repo, src):
     tied = [q for q, w in held if len(w) == len(best)]
     if len(tied) == 1:
         return tied[0]["quant"]
-    verdicts = [(q, _quant_holds(repo, src, q)) for q in tied]
+    verdicts = [(q, _quant_holds(repo, src, q, accept_terms)) for q in tied]
     for q, holds in verdicts:
         if holds:
             return q["quant"]
@@ -227,12 +248,14 @@ def _recheck_linked(data, save_dir, v1):
         raise SeedError("qBittorrent's recheck was below 100%; the torrent was removed and the links were cleared.")
 
 
-def seed_listed(repo, src, key, per_file=False):
+def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     """Seed the torrent Pirate Face already lists, with whatever files src has."""
     try:
-        data = api.torrent_file(repo, matching_quant(repo, src))
+        data = api.torrent_file(repo, matching_quant(repo, src, accept_terms), accept_terms=accept_terms)
     except api.Unreachable as e:
         raise SeedError(f"could not reach {API}") from e
+    except api.LicenseRequired as e:
+        raise SeedError(_license_message(e.status, e.error, repo)) from e
     if not data:
         raise SeedError(f"Pirate Face has no .torrent for {repo} you can use yet (license terms?). See {API}/{repo}")
     try:
@@ -276,7 +299,7 @@ def seed_listed(repo, src, key, per_file=False):
         seed_model(data, save_dir, v1, label=repo)
 
 
-def seed(repo, folder=None, revision=None, per_file=False, threads=1):
+def seed(repo, folder=None, revision=None, per_file=False, threads=1, accept_terms=None):
     if not REPO_STRICT.fullmatch(repo):
         raise SeedError("the repo must look like author/model")
     if revision and not COMMIT_ANY.fullmatch(revision):
@@ -284,11 +307,11 @@ def seed(repo, folder=None, revision=None, per_file=False, threads=1):
     if folder and not Path(folder).is_dir():
         raise SeedError(f"{folder} is not a folder")
     key = user.load_key()
-    answer = api.lookup_soft(repo)
+    answer = api.lookup_soft(repo, accept_terms=accept_terms)
     if answer is None:
         raise SeedError(f"could not reach {API}")
     if answer.license_required:
-        raise SeedError(f"accept the license terms at {API}/{repo}")
+        raise SeedError(_license_message(answer.license_status, answer.error, repo))
     if answer.not_listed:
         if not folder:
             # Refuse a gated or private repo before downloading a single byte of it.
@@ -301,7 +324,7 @@ def seed(repo, folder=None, revision=None, per_file=False, threads=1):
         submit_new(repo, src, revision or (None if folder else src.name), key, per_file=per_file, threads=threads)
     else:
         src = Path(folder) if folder else local_copy(repo, answer.entry.get("revision"), download=False)
-        seed_listed(repo, src, key, per_file)
+        seed_listed(repo, src, key, per_file, accept_terms)
 
 
 def update_trackers():
@@ -375,7 +398,14 @@ def run(args):
         elif args.repo_id:
             if not REPO_STRICT.fullmatch(args.repo_id):
                 raise SeedError(magnet.NOT_A_TARGET.format(target=args.repo_id))
-            seed(args.repo_id, args.folder, args.revision, args.per_file, hashing_threads(args.hashing_threads))
+            seed(
+                args.repo_id,
+                args.folder,
+                args.revision,
+                args.per_file,
+                hashing_threads(args.hashing_threads),
+                args.accept_terms,
+            )
         else:
             raise SeedError(
                 "give a repo (author/model), --hf-cache, --from-cache, --update-trackers, --update-per-file or --upgrade"

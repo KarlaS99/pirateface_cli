@@ -45,10 +45,10 @@ def swarm_files(repo_id, magnet=None, where=None):
         return [(_relative(ti, i), fs.file_size(i)) for i in real_files(fs)]
 
 
-def save_torrent(path, repo_id=None, magnet=None):
+def save_torrent(path, repo_id=None, magnet=None, accept_terms=None):
     """Write the swarm's metainfo to path, the info dict only: no announce list. The handle has to exist
     already (this runs after a download), so a repo that is not on Pirate Face saves nothing."""
-    h = _handle(repo_id, magnet=magnet)
+    h = _handle(repo_id, magnet=magnet, accept_terms=accept_terms)
     write_bytes(path, lt.bencode({"info": lt.bdecode(h.torrent_file().info_section())}))
 
 

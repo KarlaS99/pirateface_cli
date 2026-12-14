@@ -20,6 +20,8 @@ def listed_v1(repo, infohash=None):
         old = api.download(f"/api/torrents/{infohash}.torrent") if infohash else api.torrent_file(repo)
     except api.Unreachable as e:
         raise SeedError(f"could not reach {API}") from e
+    except api.LicenseRequired:
+        raise SeedError(f"Pirate Face has no .torrent for {repo} you can use. See {API}/{repo}") from None
     if not old:
         raise SeedError(f"Pirate Face has no .torrent for {repo} you can use. See {API}/{repo}")
     name, v1, v2, single = package.info(old)

@@ -66,6 +66,8 @@ def _save_torrent_file(repo_id, saved, infohash):
         data = api.torrent_file(repo_id)
     except api.Unreachable:
         return  # the magnet still works; file list can come from peers
+    except api.LicenseRequired:
+        return  # a gated .torrent is the magnet's answer again: the file list can come from peers
     if not data:
         return
     try:
