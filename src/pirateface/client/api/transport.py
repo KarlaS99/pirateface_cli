@@ -107,19 +107,16 @@ def _error_message(body):
 
 
 def _authorized_get(path, timeout, *, headers=None, limit=None, accept_terms=None):
-    """(HTTP status, body) of path. When accept_terms is given, a 403 is retried once with
-    ?accept_terms=<id>: the server records the acceptance on a match and serves the answer. A 401 is not
-    retried (it is a missing or invalid key, and the parameter cannot change it)."""
+    """(HTTP status, body) of path. When accept_terms is given, the flag is sent on the first request:
+    the server records the acceptance on a match and serves the answer. A 401 is never retried (it is a
+    missing or invalid key, and the parameter cannot change it)."""
     url = urllib.parse.urljoin(API, path)
-    status, body = _get(url, timeout, limit, headers=headers)
-    if status == 403 and accept_terms:
+    if accept_terms:
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
         query.append(("accept_terms", accept_terms))
-        status, body = _get(
-            parts._replace(query=urllib.parse.urlencode(query)).geturl(), timeout, limit, headers=headers
-        )
-    return status, body
+        url = parts._replace(query=urllib.parse.urlencode(query)).geturl()
+    return _get(url, timeout, limit, headers=headers)
 
 
 def _torrent(path, headers=None, accept_terms=None):

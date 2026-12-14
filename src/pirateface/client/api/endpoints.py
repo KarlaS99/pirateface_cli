@@ -53,7 +53,14 @@ def lookup(repo_id, quant=None, accept_terms=None):
     except ValueError as e:
         # HTML from a captive portal, proxy or WAF in front of the site is an outage, not an answer.
         raise Unreachable(f"could not read {API}'s answer") from e
-    return SiteAnswer(Status.FOUND, entry) if isinstance(entry, dict) else SiteAnswer(Status.UNUSABLE)
+    if not isinstance(entry, dict):
+        return SiteAnswer(Status.UNUSABLE)
+    if entry.get("terms") and not entry.get("magnet") and not entry.get("torrent"):
+        # A terms-gated listing reports as HTTP 200: a terms block and no swarm. When accept_terms was
+        # passed the flag went on the first request; still gated means the acceptance did not take. Either
+        # way the site's own error text is the only truth, and the flag cannot change it.
+        return SiteAnswer(Status.LICENSE_REQUIRED, error=entry.get("error"), license_status=403)
+    return SiteAnswer(Status.FOUND, entry)
 
 
 def lookup_soft(repo_id, accept_terms=None):
@@ -73,6 +80,9 @@ def torrent_file(repo_id, quant=None, accept_terms=None):
     Raises LicenseRequired when the site refuses the answer with 401/403, so the caller can show what to
     do instead of a bare "no .torrent"."""
     answer = lookup(repo_id, quant, accept_terms=accept_terms)
+    if answer.license_required:
+        # A refused gate is reported as LicenseRequired, not as "no .torrent".
+        raise LicenseRequired(answer.license_status or 403, answer.error)
     path = answer.entry.get("torrent") if answer.found else None
     if not path:
         return None
