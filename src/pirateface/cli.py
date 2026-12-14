@@ -205,6 +205,7 @@ def _main():
             "  pf seed <repo|magnet>        seed the listing, or submit it -- a magnet or infohash, no site\n"
             "  pf seed --update-per-file    per-file swarms for what you already seed\n"
             "  pf seed --upgrade org/model  v1 only becomes hybrid v1+v2\n"
+            "  pf seed --dual-seed          1.1 twin alongside v1, same bytes (qBittorrent)\n"
             "  pf work --once               one queued model, from Hugging Face\n"
             "  pf seed --budget SIZE          pledge disk space; auto-rotate the most-needed model files (pf smart-seed)\n"
             "  pf restore PATH              put a .torrent back on a listing\n"
@@ -335,8 +336,20 @@ def _main():
     hybrid.add_argument(
         "--mine",
         action="store_true",
-        help="with --upgrade: every v1 torrent you submitted that has a complete copy in qBittorrent, "
-        "not one at a time",
+        help="with --upgrade or --dual-seed: every v1 torrent you submitted that has a complete copy "
+        "in qBittorrent, not one at a time",
+    )
+    dual = s.add_argument_group("v1.1 dual seeding", "keep the v1 torrent and add the v1.1 twin alongside it")
+    dual.add_argument(
+        "--dual-seed",
+        action="store_true",
+        help="with an optional repo (or --mine, or nothing for the whole client): add the v1.1 torrent "
+        "(info.name = org--repo@<commit_12>) alongside the 1.0 torrent, keeping both active (qBittorrent)",
+    )
+    dual.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --dual-seed: print the plan without adding or symlinking anything",
     )
     trackers = s.add_argument_group("trackers")
     trackers.add_argument(
