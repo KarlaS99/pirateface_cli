@@ -341,6 +341,8 @@ def run(args):
         elif args.dual_seed:
             if args.repo_id and args.mine:
                 raise SeedError("--mine must not be combined with a repo")
+            if args.repo_id and not REPO_STRICT.fullmatch(args.repo_id):
+                raise SeedError("the repo must look like author/model")
             if (
                 args.revision
                 or args.folder
@@ -400,7 +402,7 @@ def run(args):
             seed(args.repo_id, args.folder, args.revision, args.per_file, hashing_threads(args.hashing_threads))
         else:
             raise SeedError(
-                "give a repo (author/model), --hf-cache, --from-cache, --update-trackers, --update-per-file or --upgrade"
+                "give a repo (author/model), --hf-cache, --from-cache, --update-trackers, --update-per-file, --upgrade or --dual-seed"
             )
     except user.RateLimited as e:
         print(f"error: {e}", file=sys.stderr)

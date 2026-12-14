@@ -217,7 +217,7 @@ class QBittorrent:
                 return RecheckStatus.SEEDING
             self.remove(torrent_hash)
             return RecheckStatus.INCOMPLETE
-        except Exception:
+        except BaseException:
             with contextlib.suppress(Exception):
                 if current := self.find(*ids):
                     self.remove(current["hash"])
