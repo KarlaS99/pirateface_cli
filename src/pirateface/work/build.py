@@ -4,6 +4,7 @@ import threading
 import time
 
 from pirateface import ui
+from pirateface._internal.folders import packing_name
 from pirateface._internal.skip import kept_files
 from pirateface.seed import hybrid
 from pirateface.work import checkpoint, source
@@ -176,7 +177,7 @@ def build(
         finished = {f["path"]: (f["size"], *map(bytes.fromhex, f["hashes"])) for f in done}
         sources = [(f["path"].split("/"), lambda f=f: opener(f["path"])) for f in files]
         data, v1, _v2 = hybrid.build_from(
-            repo.split("/")[1],
+            packing_name(repo, revision),
             sources,
             trackers,
             plen,

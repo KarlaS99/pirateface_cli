@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from pirateface._internal.atomic import write_bytes
-from pirateface._internal.folders import repo_folder
+from pirateface._internal.folders import packing_name, repo_folder
 from pirateface._internal.regex import COMMIT_ANY as COMMIT
 from pirateface._internal.regex import REPO_STRICT as REPO
 from pirateface.client import api
@@ -74,7 +74,10 @@ def submit_new(
         reason = hub.gate_problem(repo, revision)
         if reason:
             raise SeedError(f"{reason}; refusing to package or submit it")
-    name = name or repo.split("/")[1]
+    if name is None:
+        # A repo@revision pack is named <org>--<repo>@<commit_12> (Canonical Packing Standard v1.1). A purely
+        # local folder pack (no commit) keeps the bare repo basename.
+        name = packing_name(repo, revision) if revision and COMMIT.fullmatch(revision) else repo.split("/")[1]
     # The shared-seeds default keeps each author in their own author--model folder (seed/package.py:seeds_folder
     # applies the same name; seed_listed reuses an old <model> folder that already holds the torrent). An
     # explicit out is used as given; pf submit's own ./pirateface-NAME default is one.
@@ -133,7 +136,10 @@ def submit(args):
     if not src.is_dir():
         raise SeedError(f"{args.folder} is not a folder")
     src = src.resolve()
-    name = args.name or src.name
+    # A repo@revision pack is named <org>--<repo>@<commit_12>; a purely local folder pack keeps its folder name.
+    name = args.name or (
+        packing_name(args.repo, args.revision) if args.revision and COMMIT.fullmatch(args.revision) else src.name
+    )
     if package.unportable([name]):
         raise SeedError(f"{name!r} can't be a folder name on Windows; pass --name")
     out = Path(args.out) if args.out else Path.cwd() / f"pirateface-{name}"

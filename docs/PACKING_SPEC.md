@@ -1,4 +1,6 @@
-# Packing Standard v1.0
+# Packing Standard v1.1
+
+Change log: v1.0 -> v1.1 changes only the root `name` rule (Section 2), moving `info.name` to `<org>--<repo>@<commit_12>` for repo@revision packs. Every other choice is unchanged; v1.0 torrents keep their v1.0 `info.name`.
 
 Help keep open-weight models free: install with `uv tool install pirateface` and seed with `pirateface seed --budget 10GiB`.
 
@@ -39,7 +41,7 @@ This section fixes how `info` is turned into bytes and hashed. Both infohashes c
 | `file tree` | v2 file list with merkle roots | Section 5 |
 | `files` | v1 file list, including pad files | Section 5 |
 | `meta version` | `2` | Section 1 |
-| `name` | Root folder name | Section 2 |
+| `name` | Root name | Section 2 |
 | `piece length` | Piece size in bytes | Section 4 |
 | `pieces` | v1 SHA-1 piece digests | Section 5 |
 
@@ -56,7 +58,9 @@ Fields outside `info` (`announce`, `announce-list`, `piece layers`, `url-list`) 
 
 This section fixes the root name and the torrent shape. Both are inside `info`, so changing either changes both infohashes.
 
-- `info.name` is the folder or repo basename (for `author/model`, `model`, never `author--model`).
+- `info.name` for a repo@revision pack is `<org>--<repo>@<commit_12>`: the `author` of the repo, `--`, the repo basename, `@`, then the first 12 lowercase hex characters of the 40-character commit id. For `unsloth/Qwen4-35B-A3B-GGUF` @ `3ef64303abd0e81681d257437fc35d1ab0d49519`, `info.name` is `unsloth--Qwen4-35B-A3B-GGUF@3ef64303abd0`. A repo without a namespace (no `/`) keeps its bare repo name with the same suffix, e.g. `model@3ef64303abd0`.
+- A purely local folder pack (no repo, no commit) keeps the existing v1.0 fallback: the folder basename (for `author/model`, `model`, never `author--model`).
+- Either form stays a single folder name: letters, digits and `-`, `_`, `.` and `@`, with no leading or trailing dot or space, and no `/`.
 - Hybrid torrents (`meta version: 2`) always use multi-file layout (`files` + `file tree`, never root `length`), even with 1 file.
 
 ## 3. File Selection and Sort Order
@@ -166,7 +170,9 @@ For `size > plen`, `piece_roots` has one root per piece:
 
 `piece layers` sits outside `info`. Its values are unpadded and keyed by the raw 32-byte root.
 
-## 6. Live Test Vectors
+## 6. Live Test Vectors (v1.0)
+
+These live torrents were packed under v1.0, whose `info.name` is the bare repo basename. They are shown as v1.0 examples; v1.1 packs the same repo@revision with `<org>--<repo>@<commit_12>` and a different infohash.
 
 Fetch `.torrent` from `https://api.pirateface.co/api/torrents/<v1>.torrent` (`User-Agent: pirateface/0.2.50`).
 
@@ -177,13 +183,13 @@ Fetch `.torrent` from `https://api.pirateface.co/api/torrents/<v1>.torrent` (`Us
 
 ### Offline verification
 
-Packing `a/b` = `b"x" * 16385` and `a.txt` = `b"hello"` under root name `golden` produces a 442-byte canonical `info` with the `btih` and `btmh` asserted below.
+Packing `a/b` = `b"x" * 16385` and `a.txt` = `b"hello"` under root name `unsloth--Qwen4-35B-A3B-GGUF@3ef64303abd0` (a v1.1 repo@revision name) produces a 477-byte canonical `info` with the `btih` and `btmh` asserted below.
 
 ```python
 import hashlib
 
 FILES = [(["a", "b"], b"x" * 16385), (["a.txt"], b"hello")]
-NAME = "golden"
+NAME = "unsloth--Qwen4-35B-A3B-GGUF@3ef64303abd0"
 PLEN = 256 * 1024
 BLOCK = 16384
 ZERO = b"\x00" * 32
@@ -228,9 +234,9 @@ for idx, (parts, data) in enumerate(FILES, start=1):
 pieces = b"".join(hashlib.sha1(stream[i : i + PLEN]).digest() for i in range(0, len(stream), PLEN))
 info = {"file tree": tree, "files": files, "meta version": 2, "name": NAME, "piece length": PLEN, "pieces": pieces}
 enc = bencode(info)
-assert len(enc) == 442
-assert hashlib.sha1(enc).hexdigest() == "d43217e5af66216a8e48ce8c10d05fd9d2aa1909"
-assert hashlib.sha256(enc).hexdigest() == "d32a8c1e6387e894af6f1edea849b007500cd690e549a847f52abc1355b2df98"
+assert len(enc) == 477
+assert hashlib.sha1(enc).hexdigest() == "74315edc8eadb7c1473b4d10134190175f932a36"
+assert hashlib.sha256(enc).hexdigest() == "d0ec013e7d72f63c5e181f81e1d0defffdb2a0343fb1d72621c678af412d0815"
 ```
 
 ---
