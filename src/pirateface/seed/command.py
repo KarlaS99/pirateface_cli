@@ -236,7 +236,8 @@ def matching_quant(repo, src, accept_terms=None):
 def _recheck_linked(data, save_dir, v1):
     """Verify the linked files before anything seeds: qBittorrent adds the torrent stopped and rechecks
     it; the links stay only when the recheck comes up at 100%. Raises SeedError when the linked files
-    cannot be verified, so nothing is written to the user's files."""
+    cannot be verified, so nothing is written to the user's files. Raises clients.AlreadyPresent, without
+    clearing the links, when the client already holds this torrent."""
     qbt = next((c for c in clients.running() if isinstance(c, clients.QBittorrent)), None)
     if qbt is None:
         raise SeedError(
@@ -245,10 +246,10 @@ def _recheck_linked(data, save_dir, v1):
         )
     try:
         status = qbt.add_paused_and_recheck(data, save_dir, v1)
+    except clients.AlreadyPresent:
+        raise
     except Exception:
-        raise SeedError(
-            "qBittorrent failed to verify the linked files; the torrent was removed and the links were cleared."
-        ) from None
+        raise SeedError("qBittorrent could not verify the linked files; the links were cleared.") from None
     if status != "seeding":
         raise SeedError("qBittorrent's recheck was below 100%; the torrent was removed and the links were cleared.")
 
@@ -284,9 +285,14 @@ def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     torrent_path = out / f"{name}.torrent"
     if have:
         # The linked files must verify 100% before anything seeds, or a mismatched file would be
-        # rewritten through the link. Clear the links and refuse; the .torrent stays unwritten.
+        # rewritten through the link. Clear the links and refuse on a failed check. A torrent the client
+        # already holds refuses too, and this handler does not clear the links link_existing just staged
+        # (that staging step is unchanged). The .torrent stays unwritten either way.
         try:
             _recheck_linked(data, save_dir, v1)
+        except clients.AlreadyPresent as error:
+            # The client already has it: do not clear the links, and say so.
+            raise SeedError(str(error)) from None
         except SeedError:
             package.clear_links(save_dir if single else save_dir / name)
             raise

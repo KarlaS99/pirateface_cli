@@ -78,6 +78,14 @@ def on_disk(fleet_dir, entry):
     return path.is_file() and path.is_relative_to(fleet_dir.resolve())
 
 
+def allocated_bytes(path):
+    """The bytes a file holds on disk. libtorrent creates a file sparse at its full length, so st_size overstates
+    a partial file. Where the platform reports no st_blocks, st_size is all there is."""
+    st = Path(path).stat()
+    blocks = getattr(st, "st_blocks", None)
+    return st.st_size if blocks is None else min(st.st_size, blocks * 512)
+
+
 def file_path(fleet_dir, entry):
     return fleet_dir / entry.torrent_name / entry.path
 
@@ -90,7 +98,7 @@ def occupied_bytes(fleet_dir, entries):
         if entry.partial:
             # A partial entry records the size at record time; count what is on disk now.
             try:
-                total += file_path(fleet_dir, entry).stat().st_size
+                total += allocated_bytes(file_path(fleet_dir, entry))
             except OSError:
                 total += entry.size_bytes
         else:

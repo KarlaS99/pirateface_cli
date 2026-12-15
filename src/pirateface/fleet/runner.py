@@ -197,6 +197,7 @@ def _apply(budget_bytes, current, fleet_dir, held, handles):
         _evict(entry, fleet_dir, held, handles)
     for job in decision.jobs:
         _fetch(job, fleet_dir, held, handles)
+        held.save()  # a fetch can take hours: a restart must not lose what earlier ones placed
     for repo_id, path, why in decision.skipped:
         print(f"[pirateface] smart-seed: skipped {repo_id} {path}: {why}")
     held.save()
@@ -225,17 +226,21 @@ def _fetch(job, fleet_dir, held, handles):
     try:
         name, placed = fetch_model(model, job.files, fleet_dir, handles)
         partials = ()
+        failed = False
     except FetchError as e:
         print(f"[pirateface] smart-seed: {e}; its held files are kept, asking again later")
+        failed = True
         name = getattr(e, "torrent_name", None)
         placed = getattr(e, "placed", ())
         partials = getattr(e, "partials", ())
     except (RuntimeError, TimeoutError, OSError) as e:
         print(f"[pirateface] smart-seed: {model.repo_id}: {e}; its held files are kept, asking again later")
+        failed = True
         name = getattr(e, "torrent_name", None)
         placed = getattr(e, "placed", ())
         partials = getattr(e, "partials", ())
     if not name:
+        _release_if_unheld(model.infohash, held, handles)
         return
     for file in placed:
         held.entries = [
@@ -267,3 +272,16 @@ def _fetch(job, fleet_dir, held, handles):
                 partial=True,
             )
         )
+    if failed:
+        _release_if_unheld(model.infohash, held, handles)
+
+
+def _release_if_unheld(infohash, held, handles):
+    """Drop a failed fetch's torrent from the session when nothing of it is held. A stalled handle otherwise stays
+    for the life of the process with the merkle trees libtorrent allocated for it; the next fetch adds it again."""
+    if any(entry.infohash == infohash for entry in held.entries):
+        return
+    h = handles.pop(infohash, None)
+    if h is not None:
+        with contextlib.suppress(Exception):
+            _get_session().remove_torrent(h)

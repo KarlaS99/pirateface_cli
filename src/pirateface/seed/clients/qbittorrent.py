@@ -11,7 +11,8 @@ import urllib.request
 import uuid
 
 from pirateface._internal.http import request as _http_request
-from pirateface.seed.clients.common import KEYED, LoginRefused, RecheckStatus, tracker_update_loop
+from pirateface.seed import package
+from pirateface.seed.clients.common import KEYED, AlreadyPresent, LoginRefused, RecheckStatus, tracker_update_loop
 
 
 def _field(boundary, name, *, filename=None, content_type=None):
@@ -32,6 +33,12 @@ def _multipart_body(boundary, parts):
     for header, value in parts:
         body += header.encode() + (value if isinstance(value, bytes) else value.encode())
     return body + f"\r\n--{boundary}--\r\n".encode()
+
+
+def _already(torrent):
+    """The error for a torrent the client already holds, naming where it is."""
+    where = torrent.get("save_path") or "an unknown folder"
+    return AlreadyPresent(f"qBittorrent already has this torrent (saving to {where}); pf will not add or remove it")
 
 
 class QBittorrent:
@@ -205,11 +212,27 @@ class QBittorrent:
     def add_paused_and_recheck(self, data, save_dir, v1, timeout=1800):
         """Add the torrent stopped for rechecking; resume only a complete verified match.
 
-        An incomplete or timed out add is removed without deleting staged links or source files.
+        An incomplete or timed out add is removed without deleting staged links or source files. A torrent
+        the client already holds when this looks is left alone: the look finds it, nothing is added or
+        removed, and the client is not asked to add it again. After a failed add nothing is removed; only a
+        torrent this call added is cleaned up. A duplicate is recognised: 5.2 and later answer 409, which the
+        lookup confirms, and older clients answer "Fails.", which add() raises before any recheck.
         """
-        ids = [v1]
+        _, _, v2, _ = package.info(data)
+        ids = [h for h in (v1, v2, v2[:40] if v2 else None) if h and h.strip("0")]
+        if existing := self.find(*ids):
+            raise _already(existing)
         try:
             ids.extend(self.add(data, save_dir, paused=True, stopped=True))
+        except urllib.error.HTTPError as error:
+            if error.code == 409:
+                # 5.2+: no torrent was added. A torrent found by its infohashes was added elsewhere since the
+                # look; otherwise the refusal was something else (an unusable save path, say).
+                if current := self.find(*ids):
+                    raise _already(current) from None
+                raise RuntimeError("qBittorrent did not take the torrent (HTTP 409)") from None
+            raise
+        try:
             torrent_hash = self._wait_for_added(ids)["hash"]
             self.call("torrents/recheck", {"hashes": torrent_hash})
             if self._wait_for_recheck(torrent_hash, ids, timeout):
@@ -218,10 +241,14 @@ class QBittorrent:
             self.remove(torrent_hash)
             return RecheckStatus.INCOMPLETE
         except Exception:
-            with contextlib.suppress(Exception):
-                if current := self.find(*ids):
-                    self.remove(current["hash"])
+            self._discard(ids)
             raise
+
+    def _discard(self, ids):
+        """Remove the torrent this call added, after a later step failed. Only ever called once the add returned."""
+        with contextlib.suppress(Exception):
+            if current := self.find(*ids):
+                self.remove(current["hash"])
 
     def remove(self, torrent_hash):
         """Remove a torrent but keep its files on disk."""

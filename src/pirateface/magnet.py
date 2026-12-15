@@ -24,6 +24,8 @@ from pirateface.client.torrent.session import _get_session
 MAGNET_RE = re.compile(r"magnet:\?", re.IGNORECASE)
 INFOHASH_V1_RE = re.compile(r"[0-9a-fA-F]{40}")
 INFOHASH_V2_RE = re.compile(r"[0-9a-fA-F]{64}")
+# libtorrent hashing files already on disk: no payload moves, and none is expected to.
+_CHECKING = (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data)
 
 
 def target_magnet(target):
@@ -79,6 +81,11 @@ def _wait_download(h, ti, real, total, min_rate_bps=None, min_rate_window=None, 
             finished = all(progress_now[i] >= fs.file_size(i) for i in real)
             files_done = sum(progress_now[i] >= fs.file_size(i) for i in real)
             st = h.status()
+            if st.state in _CHECKING:
+                # A hash check is not a stall: the stall clock, the rate window and the deadline start once it ends.
+                # ponytail: this also extends the deadline by the check time; a separate clock if that ever matters.
+                start = last_change = time.monotonic()
+                start_payload = st.total_payload_download
             if not finished:
                 if st.errc.value():
                     raise RuntimeError(f"torrent error: {st.errc.message()}")

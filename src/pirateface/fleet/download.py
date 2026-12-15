@@ -14,7 +14,8 @@ from pirateface.client import alerts, api
 from pirateface.client.files import Unsafe, _file_index, files_in
 from pirateface.client.torrent.helpers import _pieces_for, _wait_until
 from pirateface.client.torrent.session import _get_session
-from pirateface.magnet import _wait_download
+from pirateface.fleet import store
+from pirateface.magnet import _CHECKING, _wait_download
 
 _V1 = re.compile(r"[0-9a-f]{40}")
 _V2 = re.compile(r"[0-9a-f]{64}")
@@ -58,6 +59,23 @@ def _torrent_params(model):
             if str(hashes.v1) == model.infohash or (hashes.has_v2() and str(hashes.v2) == model.infohash):
                 atp.ti = ti
     return atp
+
+
+def _partial_size(path, verified_bytes):
+    """The size to record for a file a stalled fetch left behind, deleting it when it holds nothing.
+
+    libtorrent creates a file at its full length, sparse, as soon as its priority is raised. A fetch that
+    stalls before any data arrives leaves such a file: kept, it would hold its full length of the budget, be
+    reported to no one, and get a full merkle tree whenever its torrent is checked. It is deleted only when
+    libtorrent verified none of it and it has no blocks on disk."""
+    try:
+        size = store.allocated_bytes(path)
+    except OSError:
+        return 0
+    if size == 0 and verified_bytes == 0:
+        with contextlib.suppress(OSError):
+            path.unlink()
+    return size
 
 
 def fetch_model(model, files, fleet_dir, handles):
@@ -127,14 +145,13 @@ def fetch_model(model, files, fleet_dir, handles):
         placed = tuple(file for file, i in pairs if progress[i] >= fs.file_size(i))
         placed_paths = {file.path for file in placed}
         partials = []
-        for file, _i in pairs:
+        # A file still being checked has unknown bytes, not partial ones: record nothing for it this cycle.
+        checking = h.status().state in _CHECKING
+        for file, i in [] if checking else pairs:
             if file.path in placed_paths:
                 continue
             partial_file = Path(fleet_dir) / ti.name() / file.path
-            try:
-                size = partial_file.stat().st_size
-            except OSError:
-                size = 0
+            size = _partial_size(partial_file, progress[i])
             if size > 0:
                 partials.append((file, size))
         error = FetchError(f"{model.repo_id}: {e}; {len(placed)} of {len(pairs)} files are on disk")

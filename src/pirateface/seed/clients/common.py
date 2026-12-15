@@ -14,6 +14,10 @@ class LoginRefused(Exception):
     """The client answered but wouldn't let us in: worth telling the user, unlike a client that isn't running."""
 
 
+class AlreadyPresent(RuntimeError):
+    """The client already holds this torrent. pf did not add it now, and must not remove it."""
+
+
 class RecheckStatus(StrEnum):
     """Outcome of add_paused_and_recheck: verified and seeding, or removed as incomplete."""
 
