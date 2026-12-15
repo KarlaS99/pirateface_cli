@@ -3,6 +3,7 @@
 from pirateface.client.api.endpoints import (
     download,
     file_root,
+    license_message,
     licenses,
     listed,
     lookup,
@@ -45,6 +46,7 @@ __all__ = [
     "Unreadable",
     "download",
     "file_root",
+    "license_message",
     "licenses",
     "listed",
     "lookup",

@@ -27,6 +27,56 @@ from pirateface.client.api.transport import (
 from pirateface.config import API
 
 
+def _terms_url(entry):
+    """A license or terms URL from a site JSON refusal body, if one is present."""
+    sources = (
+        (entry.get("terms"), ("termsUrl", "terms_url", "licenseUrl", "license_url", "url")),
+        (entry, ("termsUrl", "terms_url", "licenseUrl", "license_url")),
+    )
+    for source, keys in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, str):
+                value = value.strip()
+                if value.startswith(("https://", "http://")):
+                    return value
+    return None
+
+
+def license_message(status, error, repo, accept_terms=None, terms_url=None, *, api_base=None):
+    """The one actionable sentence for a license refusal: the site's own JSON error text when it had one
+    (a 401 tells the user to set the key, a 403 points to the license terms before rerunning with
+    --accept-terms), and the generic web-URL fallback otherwise. With accept_terms already passed and the
+    listing still gated, the flag is not the missing piece -- it was refused -- so no "rerun with
+    --accept-terms" loop is printed."""
+    base = api_base or API
+    if not isinstance(error, str) or not error.strip():
+        return f"accept the license terms at {base}/{repo}"
+    error = error.strip()
+    if status == 401:
+        return f"{error} Set PIRATEFACE_KEY from {base}/settings and rerun."
+    if accept_terms:
+        return f"{error} --accept-terms {accept_terms} was passed and the listing is still gated."
+    terms_id = re.search(r"accept_terms=([^&\s\"')<>]+)", error)
+    if terms_id:
+        terms_id = terms_id.group(1).rstrip(".,;:)!") or None
+    hint = f"rerun with --accept-terms {terms_id}" if terms_id else "rerun with --accept-terms <terms_id>"
+    url = (
+        terms_url.strip()
+        if isinstance(terms_url, str) and terms_url.strip().startswith(("https://", "http://"))
+        else None
+    )
+    if not url:
+        match = re.search(r"https?://[^\s\"'<>]+", error)
+        if match:
+            url = match.group(0).rstrip(".,;:)!]") or None
+    url = url or f"{base}/{repo}"
+    prefix = error if error.endswith((".", "!", "?")) else f"{error}."
+    return f"{prefix} Read the license terms at {url} and {hint}."
+
+
 @_site_answer
 def lookup(repo_id, quant=None, accept_terms=None):
     """Pirate Face's answer about the repo, as a typed SiteAnswer: Status.FOUND carries the entry,
@@ -55,7 +105,7 @@ def lookup(repo_id, quant=None, accept_terms=None):
             raise Unreachable(f"could not read {API}'s answer")
         error = entry.get("error")
         error = error if isinstance(error, str) and error.strip() else None
-        return SiteAnswer(Status.LICENSE_REQUIRED, error=error, license_status=status)
+        return SiteAnswer(Status.LICENSE_REQUIRED, error=error, license_status=status, terms_url=_terms_url(entry))
     if not isinstance(entry, dict):
         return SiteAnswer(Status.UNUSABLE)
     if entry.get("terms") and not entry.get("magnet") and not entry.get("torrent"):
@@ -64,7 +114,7 @@ def lookup(repo_id, quant=None, accept_terms=None):
         # way the site's own error text is the only truth, and the flag cannot change it.
         error = entry.get("error")
         error = error if isinstance(error, str) and error.strip() else None
-        return SiteAnswer(Status.LICENSE_REQUIRED, error=error, license_status=403)
+        return SiteAnswer(Status.LICENSE_REQUIRED, error=error, license_status=403, terms_url=_terms_url(entry))
     return SiteAnswer(Status.FOUND, entry)
 
 
@@ -87,7 +137,7 @@ def torrent_file(repo_id, quant=None, accept_terms=None):
     answer = lookup(repo_id, quant, accept_terms=accept_terms)
     if answer.license_required:
         # A refused gate is reported as LicenseRequired, not as "no .torrent".
-        raise LicenseRequired(answer.license_status or 403, answer.error)
+        raise LicenseRequired(answer.license_status or 403, answer.error, answer.terms_url)
     path = answer.entry.get("torrent") if answer.found else None
     if not path:
         return None
@@ -109,7 +159,7 @@ def torrent_file(repo_id, quant=None, accept_terms=None):
             raise Unreachable(f"could not read {API}'s answer")
         error = error_entry.get("error")
         error = error if isinstance(error, str) and error.strip() else None
-        raise LicenseRequired(status, error)
+        raise LicenseRequired(status, error, _terms_url(error_entry))
     return data if status < 400 and len(data) <= MAX_TORRENT_BYTES else None
 
 

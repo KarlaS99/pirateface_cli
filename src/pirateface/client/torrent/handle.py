@@ -25,7 +25,11 @@ def _lookup_magnet(repo_id, accept_terms=None):
     except api.Unreachable as e:
         raise Unavailable("Pirate Face unreachable") from e
     if answer.license_required:
-        raise Unavailable(answer.error or f"accept the license terms at {config.API}/{repo_id}")
+        raise Unavailable(
+            api.license_message(
+                answer.license_status, answer.error, repo_id, accept_terms, answer.terms_url, api_base=config.API
+            )
+        )
     magnet = answer.entry.get("magnet") if answer.found else None
     if not magnet:
         ui.not_on_pirateface(repo_id, answer.not_listed and rescue.request_rescue(repo_id))

@@ -3,7 +3,6 @@
 
 import hashlib
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -155,22 +154,8 @@ def _torrent_entry_sizes(info):
     return sizes
 
 
-def _license_message(status, error, repo, accept_terms=None):
-    """The one actionable sentence for a license refusal: the site's own JSON error text when it had one
-    (a 401 tells the user to set the key, a 403 to rerun with --accept-terms), and the generic
-    web-URL fallback otherwise. With accept_terms already passed and the listing still gated, the flag is
-    not the missing piece -- it was refused -- so no "rerun with --accept-terms" loop is printed."""
-    if not isinstance(error, str) or not error.strip():
-        return f"accept the license terms at {API}/{repo}"
-    if status == 401:
-        return f"{error} Set PIRATEFACE_KEY from {API}/settings and rerun."
-    terms_id = re.search(r"accept_terms=([^&\s\"')<>]+)", error)
-    if terms_id:
-        terms_id = terms_id.group(1).rstrip(".,;:)!") or None
-    if accept_terms:
-        return f"{error} --accept-terms {accept_terms} was passed and the listing is still gated."
-    hint = f"rerun with --accept-terms {terms_id}" if terms_id else "rerun with --accept-terms <terms_id>"
-    return f"{error} {hint}."
+def _license_message(status, error, repo, accept_terms=None, terms_url=None):
+    return api.license_message(status, error, repo, accept_terms, terms_url, api_base=API)
 
 
 def _quant_holds(repo, src, q, accept_terms=None):
@@ -261,7 +246,7 @@ def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     except api.Unreachable as e:
         raise SeedError(f"could not reach {API}") from e
     except api.LicenseRequired as e:
-        raise SeedError(_license_message(e.status, e.error, repo, accept_terms)) from e
+        raise SeedError(_license_message(e.status, e.error, repo, accept_terms, e.terms_url)) from e
     if not data:
         raise SeedError(f"Pirate Face has no .torrent for {repo} you can use yet (license terms?). See {API}/{repo}")
     try:
@@ -322,7 +307,7 @@ def seed(repo, folder=None, revision=None, per_file=False, threads=1, accept_ter
     if answer is None:
         raise SeedError(f"could not reach {API}")
     if answer.license_required:
-        raise SeedError(_license_message(answer.license_status, answer.error, repo, accept_terms))
+        raise SeedError(_license_message(answer.license_status, answer.error, repo, accept_terms, answer.terms_url))
     if answer.not_listed:
         if not folder:
             # Refuse a gated or private repo before downloading a single byte of it.
