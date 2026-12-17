@@ -1,6 +1,7 @@
 """Everything that talks to pirateface.co."""
 
 from pirateface.client.api.endpoints import (
+    current_files,
     download,
     file_root,
     license_message,
@@ -44,6 +45,7 @@ __all__ = [
     "Status",
     "Unreachable",
     "Unreadable",
+    "current_files",
     "download",
     "file_root",
     "license_message",

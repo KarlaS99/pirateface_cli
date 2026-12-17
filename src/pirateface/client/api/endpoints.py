@@ -203,6 +203,19 @@ def listed(repo_id):
     return found | {"trust": "Pirate Face's listing"} if files else None
 
 
+def current_files(repo_id):
+    """(revision, {path: (size, sha256 or None)}) the listing names now (GET /api/models/<repo>), or None if
+    the site doesn't say. The .torrent may be older: /api/torrents describes the torrent, not this."""
+    answer = _get_json(f"/api/models/{repo_id}", 10)
+    try:
+        snapshot = answer["modelRow"]["snapshot"]
+        files = {f["path"]: (f["size"], f.get("sha256")) for f in snapshot["files"]}
+        revision = answer["modelRow"]["revision"]
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return (revision, files) if isinstance(revision, str) and files else None
+
+
 def file_root(root):
     """One file's own swarm, by BEP 52 pieces root (GET /api/files/<root>): name, infohashV2, siblings
     (the listed uploads holding it) and the path of its .torrent. None if not listed or unreachable."""

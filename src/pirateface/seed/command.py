@@ -11,7 +11,7 @@ import libtorrent as lt
 from pirateface import magnet, ui
 from pirateface._internal.atomic import write_bytes
 from pirateface._internal.regex import COMMIT_ANY, REPO_STRICT, WEIGHT
-from pirateface.client import api, torrent
+from pirateface.client import api, freshness, torrent
 from pirateface.config import API, SEEDS
 from pirateface.index import seeding as index_seeding
 from pirateface.seed import clients, hub, package, upgrade, user
@@ -242,7 +242,9 @@ def _recheck_linked(data, save_dir, v1):
 def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     """Seed the torrent Pirate Face already lists, with whatever files src has."""
     try:
-        data = api.torrent_file(repo, matching_quant(repo, src, accept_terms), accept_terms=accept_terms)
+        quant = matching_quant(repo, src, accept_terms)
+        data = api.torrent_file(repo, quant, accept_terms=accept_terms)
+        entry = api.lookup(repo, quant, accept_terms=accept_terms).entry if data else None  # memoized
     except api.Unreachable as e:
         raise SeedError(f"could not reach {API}") from e
     except api.LicenseRequired as e:
@@ -250,9 +252,10 @@ def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     if not data:
         raise SeedError(f"Pirate Face has no .torrent for {repo} you can use yet (license terms?). See {API}/{repo}")
     try:
-        paths = [p for p, _, _ in torrent.files_in(data)]
+        listed = torrent.files_in(data)
     except torrent.Unsafe as e:
         raise SeedError(f"Pirate Face's .torrent for {repo} lists paths pf won't write: {e}") from e
+    paths = [p for p, _, _ in listed]
     package.check_listing(data, paths)
     mine = weights(src, [str(p.relative_to(src)) for p in Path(src).rglob("*")]) if src else set()
     if mine and not weights(src, paths):
@@ -264,6 +267,7 @@ def seed_listed(repo, src, key, per_file=False, accept_terms=None):
     trackers = api.trackers(key)
     data = package.with_trackers(data, trackers)
     name, v1, v2, single = package.info(data)
+    freshness.warn_if_stale(repo, {p: size for p, size, _ in listed}, v1, entry)
     out = Path(SEEDS, package.seeds_folder(repo, v1))
     save_dir = out / "files"
     have = package.link_existing(src, save_dir if single else save_dir / name, paths) if src else 0

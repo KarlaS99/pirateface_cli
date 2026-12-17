@@ -58,6 +58,10 @@ An interrupted run resumes its private checkpoint while the lease is active. A n
 
 Run `pf <command> --help` for every flag.
 
+## When a torrent is behind the listing
+
+A `.torrent` can be older than the revision Pirate Face lists. `pf download` and `pf seed` compare the two and print a `stale` line naming the listed revision and the files that differ. It is a warning only: a downloaded file that doesn't match Hugging Face's fingerprint still comes from Hugging Face.
+
 ## When Pirate Face is down
 
 The site's magnet index lists every model's magnet as a weekly torrent, mirrored into `$PF_CACHE/index/shards/`. When Pirate Face cannot be reached, a listed model in that copy still downloads: checked against the Hugging Face fingerprint first, and when Hugging Face cannot answer, against the torrent's own piece hashes via the infohash the shard commits to.

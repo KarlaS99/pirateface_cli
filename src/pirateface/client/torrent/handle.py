@@ -8,8 +8,8 @@ import threading
 import libtorrent as lt
 
 from pirateface import config, ui
-from pirateface.client import alerts, api, rescue
-from pirateface.client.files import Unavailable, Unsafe, real_files
+from pirateface.client import alerts, api, freshness, rescue
+from pirateface.client.files import Unavailable, Unsafe, _relative, real_files
 from pirateface.client.torrent.helpers import _wait_until
 from pirateface.client.torrent.meta import _cache_file_list, _check_listing, _torrent_params
 from pirateface.client.torrent.session import _forget, _get_session
@@ -88,7 +88,19 @@ def _handle(repo_id, resume=None, magnet=None, where=None, accept_terms=None):
     if where is None:
         where = "the cached index" if from_index else "Pirate Face"
     ui.banner(repo_id, len(real), sum(fs.file_size(i) for i in real), where)
+    if not from_index:  # on the cached-index path the site is what cannot be reached
+        _warn_if_stale(repo_id, h, accept_terms)
     return h
+
+
+def _warn_if_stale(repo_id, h, accept_terms):
+    answer = api.lookup_soft(repo_id, accept_terms=accept_terms)  # already asked for the magnet: no new request
+    if not (answer and answer.found):
+        return
+    ti = h.torrent_file()
+    fs = ti.files()
+    files = {_relative(ti, i): fs.file_size(i) for i in real_files(fs)}
+    freshness.warn_if_stale(repo_id, files, str(h.info_hashes().v1), answer.entry)
 
 
 def _choose_by_piece(h):
