@@ -2,14 +2,22 @@
 
 The infohash check cannot see this: a torrent and magnet built from the same old revision always agree. The
 listing's current files (GET /api/models/<repo>) show it without reading any payload. This only warns: what is
-downloaded or seeded does not change.
+downloaded or seeded does not change, and a download does not wait for it (warn_in_background).
 """
+
+import atexit
+import contextlib
+import threading
+import time
 
 from pirateface import ui
 from pirateface._internal.skip import is_skipped_path
 from pirateface.client import api
 
 SHOWN = 8  # differing files named before "and N more"
+EXIT_WAIT = 2  # seconds, in all, that checks still running at exit get to print: as long as a rescue's join
+
+_checks = []
 
 
 def differences(torrent_files, entry, infohash, revision, listed):
@@ -47,8 +55,8 @@ def _shown(text):
 
 
 def warn_if_stale(repo_id, torrent_files, infohash, entry):
-    """Print the differences, once per torrent. Silent when the site gives nothing to compare with: a check that
-    only warns never stops a download."""
+    """Print the differences, once per torrent, as one block. Silent when the site gives nothing to compare with:
+    a check that only warns never stops a download."""
     if not ui.once(("stale torrent", repo_id, infohash)):
         return
     try:
@@ -61,10 +69,28 @@ def warn_if_stale(repo_id, torrent_files, infohash, entry):
             return
         built = str(entry.get("revision") or "")
         built = f" (Pirate Face records the torrent at {_shown(built[:12])})" if built and built != revision else ""
-        ui.note("stale", f"{repo_id}  the torrent differs from listed revision {_shown(revision[:12])}{built}")
-        for line in lines[:SHOWN]:
-            ui.note("", line)
+        rows = [("stale", f"{repo_id}  the torrent differs from listed revision {_shown(revision[:12])}{built}")]
+        rows += [("", line) for line in lines[:SHOWN]]
         if len(lines) > SHOWN:
-            ui.note("", f"and {len(lines) - SHOWN} more")
+            rows.append(("", f"and {len(lines) - SHOWN} more"))
+        ui.notes(rows)  # one write: another repo's block or a file line never lands inside it
     except Exception:  # the site's answer is data, not a contract: unreadable means nothing to say
         return
+
+
+def warn_in_background(repo_id, torrent_files, infohash, entry):
+    """warn_if_stale() on a daemon thread, so the download it is about never waits for the site. Pass plain data,
+    not a torrent handle. warn_if_stale() never raises, so the thread ends without a traceback."""
+    t = threading.Thread(target=warn_if_stale, args=(repo_id, torrent_files, infohash, entry), daemon=True)
+    t.start()
+    _checks.append(t)
+
+
+@atexit.register
+def _wait_for_checks(timeout=EXIT_WAIT):
+    """A short download can end before the site answers: the checks still running get `timeout` seconds in all to
+    print, then the process exits without them."""
+    end = time.monotonic() + timeout
+    with contextlib.suppress(KeyboardInterrupt):  # a second Ctrl-C at exit stops the wait, without a traceback
+        for t in _checks:
+            t.join(max(0, end - time.monotonic()))

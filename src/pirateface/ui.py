@@ -69,6 +69,12 @@ def note(label, text, stream=sys.stderr):
     _emit(_dim(f"{label:<8}", stream) + text, stream)
 
 
+def notes(rows, stream=sys.stderr):
+    """(label, text) facts that belong together, laid out as note() does and written at once: a line another
+    thread prints never lands between them."""
+    _emit("\n".join(_dim(f"{label:<8}", stream) + text for label, text in rows), stream)
+
+
 def aligned(rows, stream=sys.stdout, width=None):
     """rows: (label, value). One line per fact, labels aligned. Short layer names are bold."""
     rows = [(str(label), value) for label, value in rows if value is not None]

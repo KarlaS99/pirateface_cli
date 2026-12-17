@@ -94,13 +94,16 @@ def _handle(repo_id, resume=None, magnet=None, where=None, accept_terms=None):
 
 
 def _warn_if_stale(repo_id, h, accept_terms):
+    """Start the stale-torrent check and return without waiting for the site: a warning must not hold up the
+    download, or the _setup_lock the caller holds. What it needs from the handle is read here, first: by the time
+    the site answers, the handle may have been re-added or removed."""
     answer = api.lookup_soft(repo_id, accept_terms=accept_terms)  # already asked for the magnet: no new request
     if not (answer and answer.found):
         return
     ti = h.torrent_file()
     fs = ti.files()
     files = {_relative(ti, i): fs.file_size(i) for i in real_files(fs)}
-    freshness.warn_if_stale(repo_id, files, str(h.info_hashes().v1), answer.entry)
+    freshness.warn_in_background(repo_id, files, str(h.info_hashes().v1), answer.entry)
 
 
 def _choose_by_piece(h):

@@ -1,10 +1,16 @@
 """The stale-torrent warning: a .torrent compared with the listing's current files. No network."""
 
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import libtorrent as lt
+
 from pirateface import ui
-from pirateface.client import api, freshness
+from pirateface.client import api, freshness, torrent
+from pirateface.client.torrent import handle, meta, state
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -27,15 +33,15 @@ def entry(revision=NEW, sha256="1" * 64, quants=1):
     }
 
 
-class Warning(unittest.TestCase):
+class StaleWarning(unittest.TestCase):
     def warned(self, torrent_files, listing_entry, current=(NEW, LISTED)):
         ui._announced.clear()
         with (
             mock.patch.object(api, "current_files", return_value=current),
-            mock.patch.object(ui, "note") as note,
+            mock.patch.object(ui, "notes") as notes,
         ):
             freshness.warn_if_stale("org/model", torrent_files, INFOHASH, listing_entry)
-        return "\n".join(text for (_, text), _ in note.call_args_list)
+        return "\n".join(text for (rows,), _ in notes.call_args_list for _, text in rows)
 
     def test_a_torrent_that_matches_the_listing_says_nothing(self):
         self.assertEqual(self.warned(CURRENT, entry()), "")
@@ -85,6 +91,118 @@ class CurrentFiles(unittest.TestCase):
         for body in (None, [], {}, {"modelRow": None}, {"modelRow": {"snapshot": {"files": [1]}}}):
             with self.subTest(body=body):
                 self.assertIsNone(self.answer(body))
+
+
+class OneWrite(unittest.TestCase):
+    def test_a_block_is_written_at_once(self):
+        # tqdm.write locks per call: lines written one by one can have another thread's line between them.
+        with mock.patch.object(ui, "_emit") as emitted, mock.patch.object(ui, "ansi", return_value=False):
+            ui.notes([("stale", "org/model  the torrent differs"), ("", "config.json  not in the torrent")])
+        emitted.assert_called_once()
+        self.assertEqual(
+            emitted.call_args.args[0], "stale   org/model  the torrent differs\n        config.json  not in the torrent"
+        )
+
+
+def _old_torrent(root):
+    """A real torrent of the listing at OLD: CURRENT's files without generation_config.json."""
+    src = root / "src" / "model"
+    src.mkdir(parents=True)
+    for path, size in CURRENT.items():
+        if path != "generation_config.json":
+            (src / path).write_bytes(bytes(size))
+    fs = lt.file_storage()
+    lt.add_files(fs, str(src))
+    ct = lt.create_torrent(fs)
+    lt.set_piece_hashes(ct, str(src.parent))
+    return lt.bencode(ct.generate())
+
+
+class InTheBackground(unittest.TestCase):
+    """_handle starts the check and returns: a repo's first download doesn't wait for /api/models. A real torrent
+    in a local session; the site is mocked, and its answer comes when the test says so."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        data = _old_torrent(Path(tmp.name))
+        ti = lt.torrent_info(data)
+        v1 = str(ti.info_hashes().v1)
+        cache = Path(tmp.name) / "cache"
+        (cache / "torrents").mkdir(parents=True)
+        (cache / "torrents" / f"{v1}.torrent").write_bytes(data)  # the .torrent the site would send
+        found = api.SiteAnswer(api.Status.FOUND, entry(OLD) | {"magnet": lt.make_magnet_uri(ti), "infohash": v1})
+        self.session = lt.session(
+            {
+                "listen_interfaces": "127.0.0.1:0",
+                "enable_dht": False,
+                "enable_lsd": False,
+                "enable_upnp": False,
+                "enable_natpmp": False,
+            }
+        )
+        ui._announced.clear()  # every test builds the same torrent: its warning is new each time
+        for patch in (
+            mock.patch.object(api, "lookup", return_value=found),  # the magnet's lookup
+            mock.patch.object(api, "lookup_soft", return_value=found),  # the same answer, memoized
+            mock.patch.object(meta, "CACHE_DIR", cache),
+            mock.patch.object(handle, "_get_session", return_value=self.session),
+            mock.patch.object(ui, "banner"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        with state._lock:
+            h = state._handles.pop("org/model", None)
+        if h is not None:
+            self.session.remove_torrent(h)
+        del self.session
+
+    def test_the_download_does_not_wait_for_the_site(self):
+        go, answered = threading.Event(), threading.Event()
+
+        def slow(_repo_id):
+            go.wait(10)
+            answered.set()
+            return NEW, LISTED
+
+        with mock.patch.object(api, "current_files", side_effect=slow), mock.patch.object(ui, "notes") as notes:
+            files = torrent.swarm_files("org/model")  # _handle, under the repo's _setup_lock, as a download is
+            self.assertFalse(answered.is_set(), "_handle waited for /api/models")
+            notes.assert_not_called()
+            go.set()
+            freshness._wait_for_checks(10)
+        self.assertEqual(sorted(files), [("config.json", 2767), ("model.safetensors", 1000)])
+
+    def test_the_warning_prints_once_the_site_answers(self):
+        go = threading.Event()
+
+        def slow(_repo_id):
+            go.wait(10)
+            return NEW, LISTED
+
+        with mock.patch.object(api, "current_files", side_effect=slow), mock.patch.object(ui, "notes") as notes:
+            torrent.swarm_files("org/model")
+            go.set()
+            freshness._wait_for_checks(10)  # as at exit: a download shorter than the check still shows it
+        notes.assert_called_once()
+        (rows,) = notes.call_args.args
+        self.assertEqual(rows[0][0], "stale")
+        self.assertIn(f"listed revision {NEW[:12]} (Pirate Face records the torrent at {OLD[:12]})", rows[0][1])
+        self.assertIn(("", "generation_config.json  not in the torrent"), rows)
+
+    def test_a_check_that_raises_prints_nothing(self):
+        with (
+            mock.patch.object(api, "current_files", side_effect=RuntimeError("an answer nobody expected")),
+            mock.patch.object(ui, "notes") as notes,
+            mock.patch.object(threading, "excepthook") as excepthook,
+        ):
+            files = torrent.swarm_files("org/model")
+            freshness._wait_for_checks(10)
+        self.assertEqual(len(files), 2)
+        notes.assert_not_called()
+        excepthook.assert_not_called()  # no "Exception in thread" traceback either
 
 
 if __name__ == "__main__":

@@ -4,11 +4,12 @@
 from vulture.whitelist_utils import Whitelist
 
 from pirateface import cli
-from pirateface.client import rescue, torrent
+from pirateface.client import freshness, rescue, torrent
 
 _ = Whitelist()
 
 cli.main  # entry point: [project.scripts] pf and pirateface
+freshness._wait_for_checks  # @atexit.register: runs at interpreter exit
 rescue._wait_for_rescues  # @atexit.register: runs at interpreter exit
 torrent._cleanup  # @atexit.register: runs at interpreter exit
 _.flags  # libtorrent add_torrent_params.flags, read by libtorrent (client/torrent.py)

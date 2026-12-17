@@ -449,6 +449,9 @@ class CommandPath(unittest.TestCase):
             mock.patch.dict(os.environ, env),
             mock.patch.object(command, "matching_quant", return_value=None),
             mock.patch.object(command.api, "torrent_file", return_value=DATA),
+            # The lookup torrent_file() would have memoized, and a listing with nothing to compare: no request.
+            mock.patch.object(command.api, "lookup", return_value=command.api.SiteAnswer(command.api.Status.FOUND, {})),
+            mock.patch.object(command.api, "current_files", return_value=None),
             mock.patch.object(command.api, "trackers", return_value=TRACKERS),
             mock.patch.object(command, "SEEDS", seeds),
             mock.patch.object(command.package, "seeds_folder", return_value="acme--model"),
