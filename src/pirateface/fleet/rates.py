@@ -111,17 +111,20 @@ class RateSnapshot:
     held files win the dedup over plan files. Upload is split equally across the listed files, download
     equally across the still-incomplete ones (0 when all are complete); the remainder lands on the first
     files, so the per-file sums match the handle totals. The current plan lives in plan_box (a dict with a
-    "plan" key), updated by the loop on every rotation."""
+    "plan" key), updated by the loop on every rotation. What a file's per-file torrent (file_handles, by the same
+    pair) uploads is added to that file."""
 
-    def __init__(self, handles, plan_box=None, held=None):
+    def __init__(self, handles, plan_box=None, held=None, file_handles=None):
         self._handles = handles
         self._plan_box = plan_box if plan_box is not None else {}
         self._held = held
+        self._file_handles = file_handles if file_handles is not None else {}
         self._lock = threading.Lock()
 
     def __call__(self, entries):
         with self._lock:
             handles = dict(self._handles)
+            file_handles = dict(self._file_handles)
             current_plan = self._plan_box.get("plan")
         held_by_hash = {}
         for entry in entries:
@@ -137,4 +140,11 @@ class RateSnapshot:
             live_progress.update(handle_progress)
             pending.extend(handle_pending)
             total_download += down_total
+        for key, handle in file_handles.items():
+            try:
+                upload = int(handle.status().upload_rate)
+            except RuntimeError:  # removed by the loop since the copy above
+                continue
+            up, down = rates.get(key, (0, 0))
+            rates[key] = up + upload, down
         return rates, live_progress, total_download, pending

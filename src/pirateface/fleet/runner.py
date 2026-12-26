@@ -23,7 +23,7 @@ from pirateface._internal.key import KEY_FILE, read_key
 from pirateface.client.api import request
 from pirateface.client.files import Unsafe, _relative, files_in
 from pirateface.client.torrent.session import goodbye
-from pirateface.fleet import account, apply, hash_trees, heartbeat, plan
+from pirateface.fleet import account, apply, hash_trees, heartbeat, per_file, plan
 from pirateface.fleet.download import WAITS, FetchError, Unusable, _torrent_params, fetch_model
 from pirateface.fleet.live import shown
 from pirateface.fleet.node import node_id
@@ -70,7 +70,8 @@ _STALLS = apply.Stalls(config.STALL_PARK_AFTER, config.STALL_PARK_SECONDS)  # fo
 
 class Session:
     """The client Smart Seeding's torrents run in: here pf's own libtorrent session, whose torrents seed only while
-    pf runs. fleet/qbittorrent.py has the same calls for qBittorrent. handles maps each infohash to its open handle."""
+    pf runs. fleet/qbittorrent.py has the same calls for qBittorrent. handles maps each infohash to its open handle,
+    file_handles the (infohash, path) of a held file to the handle of its per-file torrent."""
 
     name = "pf's own BitTorrent session"
     downloads = DOWNLOADS
@@ -78,6 +79,7 @@ class Session:
     def __init__(self, fleet_dir):
         self.fleet_dir = fleet_dir
         self.handles = {}
+        self.file_handles = {}
 
     def resume(self, held):
         """At startup: what is held seeds again, and every torrent gets the account's tracker."""
@@ -92,6 +94,10 @@ class Session:
         if refresh:
             _add_missing_torrents(self.fleet_dir, held, self.handles)
 
+    def seed_files(self, held):
+        """Seed the verified files through their per-file torrents too, and stop for those no longer held whole."""
+        per_file.sync(held.entries, self.fleet_dir, self.handles, self.file_handles)
+
     def wait_checked(self, infohashes):
         """Wait until libtorrent has checked the files of these torrents, or cannot."""
         while any(_checking(self.handles.get(infohash)) for infohash in infohashes):
@@ -105,6 +111,7 @@ class Session:
     @contextlib.contextmanager
     def dropping(self, entry, last):
         """Around deleting one held file; last: nothing else of its torrent is held."""
+        per_file.leave((entry.infohash, entry.path), self.fleet_dir, self.file_handles)
         yield
         if last:
             self.release(entry.infohash)
@@ -268,7 +275,9 @@ def _run_locked(args, fleet_dir):
     with (
         reporting(args.stats_dir, fleet_dir, handles) as stats,
         # qBittorrent keeps its own, and goes on seeding when pf stops.
-        _saving_resume_data(fleet_dir, held, handles) if isinstance(client, Session) else contextlib.nullcontext(),
+        _saving_resume_data(fleet_dir, held, handles, client.file_handles)
+        if isinstance(client, Session)
+        else contextlib.nullcontext(),
         _builder(args, fleet_dir, held, handles) as builder,
     ):
         try:
@@ -283,7 +292,7 @@ def _run_locked(args, fleet_dir):
 
 
 @contextlib.contextmanager
-def _saving_resume_data(fleet_dir, held, handles):
+def _saving_resume_data(fleet_dir, held, handles, file_handles):
     """Save resume data on every way out, SIGTERM included. Outside _builder, so a slow save never keeps a lease: that
     goes back first, and a save that is killed only means the next start checks those files."""
     stopping = []
@@ -299,7 +308,7 @@ def _saving_resume_data(fleet_dir, held, handles):
     finally:
         stopping.append(None)
         try:
-            save_resume(fleet_dir, held, handles)
+            save_resume(fleet_dir, held, handles, file_handles)
         finally:
             signal.signal(signal.SIGTERM, before)
             if any(stopping):  # end as a stopped process does: a normal exit waits for downloads that may be stuck
@@ -314,7 +323,7 @@ def _seed(args, fleet_dir, held, client, stats, node, name, builder):
         print(f"[pirateface] smart-seed: checking the {_count(kept)} kept from the last run, to seed them again")
         threading.Thread(target=_say_seeding, args=(kept, held, client.handles), daemon=True).start()
     plan_box = {}
-    live = RateSnapshot(client.handles, plan_box, held)
+    live = RateSnapshot(client.handles, plan_box, held, client.file_handles if isinstance(client, Session) else None)
     heartbeat.send(args.budget, held.entries, live, node, name)  # the first beat, before the first plan
     heartbeat.start(args.budget, held, live, node, name)
     if not args.budget:
@@ -474,6 +483,8 @@ def _apply(budget_bytes, current, fleet_dir, held, client, stats=None, reserve=0
     if unfinished and occupied_bytes(fleet_dir, held.entries) + missing > budget_bytes:
         client.wait_checked({entry.infohash for entry in unfinished})  # one may have to go: know first what is whole
     _demote_unverified(fleet_dir, held, client.handles)
+    if isinstance(client, Session):
+        client.seed_files(held)
     built = built_here(fleet_dir, held.entries)
     incomplete = _incomplete(held, client.handles)
     parked = _STALLS.parked(time.time())
@@ -809,6 +820,8 @@ def _fetch_all(jobs, held, client, stats=None, rejected=None):
                 if state is _DONE:
                     del running[infohash]
                     held.save()  # a fetch can take hours: a restart must not lose what earlier ones placed
+                    if isinstance(client, Session):
+                        client.seed_files(held)
                 elif state is WAITS:
                     in_line.add(infohash)
                 elif state and active() > 1:
