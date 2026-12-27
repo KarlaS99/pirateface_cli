@@ -142,6 +142,7 @@ class _Xet:
             try:
                 for chunk in self._stream(session, source, start, size):
                     put(chunk)
+                    del chunk  # up to 64 MiB: do not keep it while waiting for the next
                     if closed.is_set():
                         return
                 put(None)
@@ -164,6 +165,7 @@ class _Xet:
                 chunk = memoryview(chunk)
                 for at in range(0, len(chunk), CHUNK):
                     yield chunk[at : at + CHUNK]
+                chunk = None  # do not keep it while waiting for the next
             ended = True
         finally:
             closed.set()
@@ -247,6 +249,7 @@ class Download:
                     self._since += paused
                     if self.at < self.size:
                         self._count(len(chunk))
+                    chunk = None  # a view keeps all of what hf_xet sent
                 if self.at < self.size and self.at - before < CHUNK:
                     raise ConnectionError("the answer ended early")
             except (OSError, http.client.HTTPException, WorkError) as e:
