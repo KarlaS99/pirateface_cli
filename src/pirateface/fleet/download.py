@@ -271,12 +271,8 @@ def _is_permanent_rejection(cause):
     """Whether libtorrent refused the torrent itself, so the same bytes fail again until the .torrent changes.
     Filesystem, storage and network errors stay retriable: the next pass may get past them."""
     errc = getattr(cause, "errc", None)
-    if errc is not None:
-        try:
-            if errc.category().name() in _RETRIABLE_ERROR_CATEGORIES:
-                return False
-        except (AttributeError, TypeError):
-            pass
+    if errc is not None and errc.category().name() in _RETRIABLE_ERROR_CATEGORIES:
+        return False
     text = str(cause).strip()
     if not text.lower().startswith("torrent error:"):
         return False

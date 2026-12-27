@@ -127,19 +127,16 @@ def _scrub(data):
     info = decoded.get(b"info")
     if not isinstance(info, dict):
         return None
-    try:
-        raw_info = _info_slice(data)
-        if raw_info is None:
-            return None
-        info_only = b"d4:info" + raw_info + b"e"
-        piece_layers = decoded.get(b"piece layers")
-        if info.get(b"meta version") == 2 and _valid_piece_layers(info, piece_layers):
-            with_layers = b"d4:info" + raw_info + b"12:piece layers" + lt.bencode(piece_layers) + b"e"
-            if not user.torrent_oversize(len(with_layers)) and _loadable_v2_torrent(with_layers):
-                return with_layers
-        return info_only
-    except Exception:
+    raw_info = _info_slice(data)
+    if raw_info is None:
         return None
+    info_only = b"d4:info" + raw_info + b"e"
+    piece_layers = decoded.get(b"piece layers")
+    if info.get(b"meta version") == 2 and _valid_piece_layers(info, piece_layers):
+        with_layers = b"d4:info" + raw_info + b"12:piece layers" + lt.bencode(piece_layers) + b"e"
+        if not user.torrent_oversize(len(with_layers)) and _loadable_v2_torrent(with_layers):
+            return with_layers
+    return info_only
 
 
 def _linked(p):

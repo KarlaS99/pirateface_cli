@@ -70,10 +70,7 @@ def seeding_tracker():
     key = read_key()
     if not key:
         return None
-    try:
-        mine = api.trackers(key)[-1]
-    except Exception:
-        return None
+    mine = api.trackers(key)[-1]
     return mine if SEEDING_TRACKER.fullmatch(mine) else None
 
 

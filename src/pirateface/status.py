@@ -3,7 +3,7 @@
 import json
 import urllib.error
 import urllib.request
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import version
 from pathlib import Path
 
 from pirateface import config
@@ -72,16 +72,12 @@ def _fmt_bytes(n):
 
 
 def collect():
-    try:
-        ver = version("pirateface")
-    except PackageNotFoundError:
-        ver = "unknown"
     cache_dir = Path(config.CACHE_DIR)
     idx_state = mirror.state()
     idx_build = idx_state.get("build") if isinstance(idx_state, dict) else None
     buckets = {name: _dir_bytes(cache_dir / name) for name in ("downloads", "torrents", "index", "fleet")}
     return {
-        "version": ver,
+        "version": version("pirateface"),
         "hook": {
             "enabled": not config.flag("PF_DISABLE"),
             "hf_first": config.flag("PF_HF_FIRST"),

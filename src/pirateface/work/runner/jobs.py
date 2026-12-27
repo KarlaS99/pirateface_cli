@@ -255,8 +255,7 @@ def _process_job(
         # A local failure in the job path (an unreadable file, a full disk on the checkpoint, an unrestorable
         # SHA-256 state rebuilt only to fail again) is not a lease failure: give the lease back so the site can
         # offer the row again, keep the checkpoint for the next run, and let the caller report it without a traceback.
-        with contextlib.suppress(Exception):
-            _release(run.key, job, post=run.post)
+        _release(run.key, job, post=run.post)
         raise
     return _handle_answer(run, job, infohash, status, answer)
 

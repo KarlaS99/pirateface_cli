@@ -1,6 +1,5 @@
 """Client RAM estimates, the system's available RAM, and the RAM budget of one batch."""
 
-import contextlib
 import ctypes
 import re
 import subprocess
@@ -43,9 +42,8 @@ def _linux_available_ram_bytes(meminfo_path=Path("/proc/meminfo")):
         if len(parts) >= 2 and parts[0].endswith(":"):
             key = parts[0][:-1]
             if key in ("MemAvailable", "MemFree", "Buffers", "Cached"):
-                with contextlib.suppress(ValueError):
-                    unit = parts[2].lower() if len(parts) >= 3 else "kb"
-                    fields[key] = int(parts[1]) * (1024 if unit == "kb" else 1)
+                unit = parts[2].lower() if len(parts) >= 3 else "kb"
+                fields[key] = int(parts[1]) * (1024 if unit == "kb" else 1)
     if "MemAvailable" in fields:
         return fields["MemAvailable"]
     if "MemFree" in fields:
