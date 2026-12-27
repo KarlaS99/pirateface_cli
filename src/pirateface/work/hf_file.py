@@ -29,7 +29,7 @@ LONG_WAIT = 60.0  # the same when it is the only way left, and for Hugging Face 
 WINDOW = 60.0  # progress is config.MIN_RATE_BPS for this long, shared by the files read at the same time
 XET_REST = 3600.0  # after Xet failed, how long new files start with the plain link
 XET_VERSION = (1, 7)  # hf_xet 1.6 holds Python's global lock while it waits: a stall stops every thread and Ctrl-C
-XET_BUFFER = 64_000_000  # bytes hf_xet may hold for all files together; its default is several GB
+XET_BUFFER = 64 << 20  # bytes hf_xet may hold per connection, for one of its largest blocks; its default is several GB
 ATTEMPTS = 3  # for the check that a repo is public
 PUBLIC_CHECK_WAIT = 30.0  # the longest pause before asking again whether a repo is public: the job is leased meanwhile
 PIECE = 1 << 30  # the plain link serves no more than 50 GB in one answer
@@ -87,14 +87,15 @@ class _Xet:
         """The session for auth_url, which names a repo and its revision."""
         import hf_xet
 
+        buffer = connections * XET_BUFFER  # for all files together
         settings = {
             "telemetry.enabled": False,
             "client.ac_initial_download_concurrency": connections,
             "client.ac_max_download_concurrency": connections,
-            "reconstruction.min_prefetch_buffer": XET_BUFFER,
-            "reconstruction.download_buffer_size": XET_BUFFER,
-            "reconstruction.download_buffer_perfile_size": XET_BUFFER,
-            "reconstruction.download_buffer_limit": XET_BUFFER,
+            "reconstruction.min_prefetch_buffer": buffer,
+            "reconstruction.download_buffer_size": buffer,
+            "reconstruction.download_buffer_perfile_size": buffer,
+            "reconstruction.download_buffer_limit": buffer,
         }
         with self._lock:
             if self._auth_url != auth_url:

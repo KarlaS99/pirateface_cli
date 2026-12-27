@@ -395,7 +395,9 @@ class XetFirst(HuggingFace):
         self.read()
         self.assertEqual(len(self.xet.reads), 1)
         self.assertIs(self.xet.settings.get("telemetry.enabled"), False)
-        self.assertEqual(self.xet.settings.get("reconstruction.download_buffer_limit"), hf_file.XET_BUFFER)
+        self.assertEqual(
+            self.xet.settings.get("reconstruction.download_buffer_limit"), source.CONNECTIONS * hf_file.XET_BUFFER
+        )
 
     def test_a_read_that_stalls_or_breaks_goes_on_with_the_plain_link(self):
         for fails in ("stalls", "breaks"):
