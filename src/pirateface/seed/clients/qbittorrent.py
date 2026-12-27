@@ -17,6 +17,7 @@ from pirateface.seed import package
 from pirateface.seed.clients.common import (
     KEYED,
     AlreadyPresent,
+    InfohashLookup,
     LoginRefused,
     RecheckStatus,
     tracker_update_loop,
@@ -61,7 +62,7 @@ def _already(torrent):
     return AlreadyPresent(f"qBittorrent already has this torrent (saving to {where}); pf will not add or remove it")
 
 
-class QBittorrent:
+class QBittorrent(InfohashLookup):
     name = "qBittorrent"
 
     def __init__(self):
@@ -161,26 +162,8 @@ class QBittorrent:
         """The .torrent file of a torrent in the client (qBittorrent 4.5 or later)."""
         return self.call("torrents/export?hash=" + h, text=False)
 
-    def find(self, *infohashes):
-        """The client's entry matching any infohash or torrent ID, or None."""
-        # qBittorrent ids a hybrid or v2 torrent by its v2 hash cut to 40 digits; full hashes are in infohash_v1/_v2.
-        ids = ("hash", "infohash_v1", "infohash_v2")
-        wanted = {h.casefold() for h in infohashes if isinstance(h, str) and h and h.strip("0")}
-        if not wanted:
-            return None
-        return next(
-            (
-                t
-                for t in self.torrents()
-                if wanted.intersection(
-                    v.casefold() for k in ids if isinstance(v := t.get(k), str) and v and v.strip("0")
-                )
-            ),
-            None,
-        )
-
-    def has(self, infohash):
-        return self.find(infohash) is not None
+    # find(), has() and all_infohashes() come from InfohashLookup. qBittorrent ids a hybrid or v2 torrent by its v2
+    # hash cut to 40 digits; full hashes are in infohash_v1/_v2.
 
     def find_by_hash(self, *ids):
         """The client's entry whose torrent hash is one of ids, or None: one server-filtered
@@ -232,18 +215,6 @@ class QBittorrent:
         self._start(torrent_hash)
         self.call("torrents/recheck", {"hashes": torrent_hash})
         return True
-
-    def all_infohashes(self):
-        """Every infohash the client holds, casefolded (v1 and v2, and each torrent's display hash).
-
-        One torrents/info call for the whole client, so `pf index --add` can skip what is already there
-        without an HTTP round-trip per magnet."""
-        found = set()
-        for t in self.torrents():
-            for key in ("hash", "infohash_v1", "infohash_v2"):
-                if value := str(t.get(key, "")):
-                    found.add(value.casefold())
-        return found
 
     def add_magnets(self, urls):
         """Add magnet links with qBittorrent's default save path. qBittorrent fetches each one's metadata from

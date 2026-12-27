@@ -1,4 +1,5 @@
-"""Shared pieces for the user's torrent clients: the refusal error, the Pirate Face tracker regexes and HELP."""
+"""Shared pieces for the user's torrent clients: the refusal error, the Pirate Face tracker regexes, HELP and the
+infohash lookup."""
 
 import re
 import sys
@@ -29,6 +30,31 @@ class RecheckStatus(StrEnum):
 
 PIRATEFACE = re.compile(r"^(udp|https?)://tracker\.pirateface\.co[:/]")
 KEYED = re.compile(r"^https?://tracker\.pirateface\.co:6970/[0-9a-f]+/announce$")
+
+
+def torrent_ids(torrent):
+    """A client entry's non-zero infohashes and torrent ID, casefolded."""
+    values = (torrent.get(k) for k in ("hash", "infohash_v1", "infohash_v2"))
+    return {v.casefold() for v in values if isinstance(v, str) and v.strip("0")}
+
+
+class InfohashLookup:
+    """Lookups shared by the clients whose torrents() entries carry hash, infohash_v1 and infohash_v2."""
+
+    def find(self, *infohashes):
+        """The client's entry matching any infohash or torrent ID, or None."""
+        wanted = {h.casefold() for h in infohashes if isinstance(h, str) and h.strip("0")}
+        if not wanted:
+            return None
+        return next((t for t in self.torrents() if wanted & torrent_ids(t)), None)
+
+    def has(self, infohash):
+        return self.find(infohash) is not None
+
+    def all_infohashes(self):
+        """Every infohash the client holds, casefolded (v1, v2 and torrent ID). One torrents() call for the whole
+        client, so `pf index --add` can skip what is already there without a round-trip per magnet."""
+        return set().union(*map(torrent_ids, self.torrents()))
 
 
 def warn_plain_http(url, what):

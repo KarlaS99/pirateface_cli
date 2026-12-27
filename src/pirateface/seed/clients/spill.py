@@ -14,6 +14,7 @@ from pirateface.seed import package
 from pirateface.seed.clients.common import (
     KEYED,
     AlreadyPresent,
+    InfohashLookup,
     LoginRefused,
     RecheckStatus,
     is_pirateface,
@@ -91,7 +92,7 @@ def _already(torrent):
     return AlreadyPresent(f"spill already has this torrent (saving to {where}); pf will not add or remove it")
 
 
-class Spill:
+class Spill(InfohashLookup):
     name = "spill"
 
     def __init__(self):
@@ -160,26 +161,6 @@ class Spill:
         data = self.rpc({"op": "export", "id": h})
         return base64.b64decode(data["metainfo"])
 
-    def find(self, *infohashes):
-        """The client's entry matching any infohash or torrent ID, or None."""
-        ids = ("hash", "infohash_v1", "infohash_v2")
-        wanted = {h.casefold() for h in infohashes if isinstance(h, str) and h and h.strip("0")}
-        if not wanted:
-            return None
-        return next(
-            (
-                t
-                for t in self.torrents()
-                if wanted.intersection(
-                    v.casefold() for k in ids if isinstance(v := t.get(k), str) and v and v.strip("0")
-                )
-            ),
-            None,
-        )
-
-    def has(self, infohash):
-        return self.find(infohash) is not None
-
     def revive(self, v1):
         """Recheck and resume a torrent left paused or retrying with an error, e.g. after its files were
         relinked under the same save path. True when it was stuck and is now recovering; False otherwise."""
@@ -188,15 +169,6 @@ class Spill:
             return False
         self.rpc({"op": "resume", "id": torrent["hash"]})
         return True
-
-    def all_infohashes(self):
-        """Every infohash spill holds, casefolded (v1, v2, and stable ID)."""
-        found = set()
-        for t in self.torrents():
-            for key in ("hash", "infohash_v1", "infohash_v2"):
-                if value := str(t.get(key, "")):
-                    found.add(value.casefold())
-        return found
 
     def add_magnet(self, magnet, save_dir):
         """Add one magnet with the given save path and announce_all_tiers enabled."""

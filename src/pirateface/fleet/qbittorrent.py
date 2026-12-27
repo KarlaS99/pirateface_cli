@@ -45,6 +45,7 @@ from pirateface.fleet.download import (
 from pirateface.fleet.store import file_path, torrent_dir, torrent_file
 from pirateface.magnet import _CHECKING, StallClock
 from pirateface.seed.clients import HELP, LoginRefused, QBittorrent
+from pirateface.seed.clients.common import torrent_ids
 from pirateface.seed.user import SEEDING_TRACKER, SeedError, seeding_tracker
 
 TAG = "pirateface-smart-seed"
@@ -155,12 +156,7 @@ def _matches(torrent, infohash):
     """True when qBittorrent's entry is the torrent the plan names by infohash (v1, v2, or v2 cut to 40)."""
     if not isinstance(infohash, str) or not infohash or not infohash.strip("0"):
         return False
-    ids = {
-        v.casefold()
-        for k in ("hash", "infohash_v1", "infohash_v2")
-        if isinstance(v := torrent.get(k), str) and v and v.strip("0")
-    }
-    return bool({infohash.casefold(), infohash[:40].casefold()} & ids)
+    return bool({infohash.casefold(), infohash[:40].casefold()} & torrent_ids(torrent))
 
 
 def _relative(name):

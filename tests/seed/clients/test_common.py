@@ -7,6 +7,7 @@ from unittest import mock
 
 from pirateface.seed import clients
 from pirateface.seed.clients import LoginRefused, QBittorrent, Spill, Transmission
+from pirateface.seed.clients.common import InfohashLookup, torrent_ids
 from pirateface.seed.user import SeedError
 
 BASE_METHODS = ("has", "add", "update_trackers", "torrents_named")
@@ -171,6 +172,88 @@ class ClientAbstractionTests(unittest.TestCase):
         self.assertTrue(clients.is_pirateface(["udp://tracker.pirateface.co:6969/announce"]))
         self.assertFalse(clients.is_pirateface(["https://example.org/announce"]))
         self.assertFalse(clients.is_pirateface([]))
+
+
+class _LookupFixture(InfohashLookup):
+    def __init__(self, entries):
+        self.entries = entries
+        self.torrents_calls = 0
+
+    def torrents(self):
+        self.torrents_calls += 1
+        return self.entries
+
+
+class InfohashLookupTests(unittest.TestCase):
+    def _entries(self):
+        return [
+            {"name": "hybrid", "hash": "AB" * 20, "infohash_v1": "CD" * 20, "infohash_v2": "EF" * 32},
+            {"name": "v1-only", "hash": "12" * 20, "infohash_v1": "12" * 20, "infohash_v2": None},
+        ]
+
+    def test_torrent_ids_casefolds_the_three_identifiers(self):
+        ids = torrent_ids({"hash": "AA" * 20, "infohash_v1": "BB" * 20, "infohash_v2": "CC" * 32, "other": "DD"})
+        self.assertEqual(ids, {"aa" * 20, "bb" * 20, "cc" * 32})
+
+    def test_torrent_ids_ignores_none_non_strings_empty_and_all_zero(self):
+        self.assertEqual(torrent_ids({"hash": None, "infohash_v1": 123, "infohash_v2": ""}), set())
+        self.assertEqual(torrent_ids({"hash": "0" * 40, "infohash_v1": "0" * 40, "infohash_v2": "0" * 64}), set())
+        self.assertEqual(torrent_ids({}), set())
+
+    def test_find_matches_hash_v1_and_v2_case_insensitively(self):
+        lookup = _LookupFixture(self._entries())
+        for candidate in ("ab" * 20, "AB" * 20, "cd" * 20, "CD" * 20, "ef" * 32, "EF" * 32):
+            with self.subTest(candidate=candidate):
+                found = lookup.find(candidate)
+                self.assertIsNotNone(found)
+                self.assertEqual(found["name"], "hybrid")
+
+    def test_find_accepts_multiple_candidates(self):
+        lookup = _LookupFixture(self._entries())
+        found = lookup.find("ff" * 20, "cd" * 20)
+        self.assertIsNotNone(found)
+        self.assertEqual(found["name"], "hybrid")
+
+    def test_find_skips_torrents_call_when_all_candidates_invalid(self):
+        lookup = _LookupFixture(self._entries())
+        for args in ((), ("",), ("0" * 40,), ("0" * 64,), (None,), (123,), ("", None, "0" * 40, 456)):
+            with self.subTest(args=args):
+                self.assertIsNone(lookup.find(*args))
+        self.assertEqual(lookup.torrents_calls, 0)
+
+    def test_find_returns_none_on_miss(self):
+        lookup = _LookupFixture(self._entries())
+        self.assertIsNone(lookup.find("99" * 20))
+        self.assertEqual(lookup.torrents_calls, 1)
+
+    def test_has_mirrors_find(self):
+        lookup = _LookupFixture(self._entries())
+        self.assertTrue(lookup.has("cd" * 20))
+        self.assertFalse(lookup.has("99" * 20))
+        self.assertFalse(lookup.has("0" * 40))
+        self.assertEqual(lookup.has("cd" * 20), lookup.find("cd" * 20) is not None)
+        self.assertEqual(lookup.has("99" * 20), lookup.find("99" * 20) is not None)
+
+    def test_all_infohashes_unions_valid_ids_in_one_call(self):
+        lookup = _LookupFixture(
+            [
+                {"hash": "AA" * 20, "infohash_v1": "BB" * 20, "infohash_v2": "0" * 64},
+                {"hash": "cc" * 20, "infohash_v1": None, "infohash_v2": "DD" * 32},
+                {"hash": 789, "infohash_v1": "", "infohash_v2": "bb" * 20},
+            ]
+        )
+        self.assertEqual(lookup.all_infohashes(), {"aa" * 20, "bb" * 20, "cc" * 20, "dd" * 32})
+        self.assertEqual(lookup.torrents_calls, 1)
+
+    def test_all_infohashes_empty_when_client_has_no_torrents(self):
+        lookup = _LookupFixture([])
+        self.assertEqual(lookup.all_infohashes(), set())
+        self.assertEqual(lookup.torrents_calls, 1)
+
+    def test_qbittorrent_and_spill_inherit_infohash_lookup(self):
+        for cls in (QBittorrent, Spill):
+            with self.subTest(client=cls.__name__):
+                self.assertTrue(issubclass(cls, InfohashLookup))
 
 
 if __name__ == "__main__":
