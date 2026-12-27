@@ -117,14 +117,20 @@ def _targets(client, key, repo, mine, client_rows=None, client_index=None):
     """(label, repo, old_v1, status, payload_size) tuples to dual-seed, sorted smallest payload first."""
     if mine:
         rows = api.my_torrents(key)
-        if rows is None:
+        if not isinstance(rows, list):
             raise SeedError(f"could not list your torrents from {API} (key rejected or site down)")
         items = []
         for row in rows:
-            if isinstance(row, dict) and row.get("repo") and isinstance(row.get("infohash"), str):
-                old_v1 = row["infohash"].lower()
-                entry = client_index.get(old_v1) if client_index is not None else None
-                items.append((row["repo"], row["repo"], old_v1, None, _entry_size(entry, row)))
+            if not isinstance(row, dict):
+                continue
+            row_repo, raw_ih = row.get("repo"), row.get("infohash")
+            if not (isinstance(row_repo, str) and REPO_STRICT.fullmatch(row_repo)):
+                continue
+            if not (isinstance(raw_ih, str) and _HEX40.fullmatch(raw_ih) and raw_ih.strip("0")):
+                continue
+            old_v1 = raw_ih.lower()
+            entry = client_index.get(old_v1) if client_index is not None else None
+            items.append((row_repo, row_repo, old_v1, None, _entry_size(entry, row)))
     elif repo:
         items = _targets_for_repo(client, repo, client_rows=client_rows)
     else:

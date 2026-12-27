@@ -109,7 +109,18 @@ def _v11_torrent_bytes(repo, old_v1, status, trackers, key=None):
         raise SeedError(f"{repo}: downloaded v1.1 .torrent has infohash {new_v1}, expected {twin_v1}")
     if not _expected_v11_name_ok(repo, new_name, status):
         raise SeedError(f"{repo}: the site's mapped .torrent ({new_name!r}) is not a v1.1 twin yet")
-    return V11Torrent(package.with_trackers(raw, trackers), new_name, new_v1, new_v2)
+    tracked = package.with_trackers(raw, trackers)
+    _, tracked_v1, _, _ = package.info(tracked)
+    if tracked_v1.lower() != twin_v1:
+        raise SeedError(f"{repo}: downloaded v1.1 .torrent ({twin_v1}) is not canonically encoded")
+    return V11Torrent(tracked, new_name, new_v1, new_v2)
+
+
+def _decode_pad_parts(entry, key):
+    raw_path = entry.get(key)
+    if not isinstance(raw_path, list) or not raw_path or not all(isinstance(part, bytes) for part in raw_path):
+        return None
+    return [part.decode() for part in raw_path]
 
 
 def _pad_files(data):
@@ -127,17 +138,21 @@ def _pad_files(data):
     seen_sizes = {}
     windows = os.name == "nt"
     for entry in entries:
-        if b"p" in entry.get(b"attr", b""):
+        if not isinstance(entry, dict):
+            continue
+        attr = entry.get(b"attr", b"")
+        if isinstance(attr, bytes) and b"p" in attr:
             bep47_count += 1
             continue
-        raw_path = entry.get(b"path.utf-8") if b"path.utf-8" in entry else entry.get(b"path")
-        if not isinstance(raw_path, list) or not raw_path or not all(isinstance(part, bytes) for part in raw_path):
+        raw_parts = _decode_pad_parts(entry, b"path")
+        eff_parts = _decode_pad_parts(entry, b"path.utf-8") if b"path.utf-8" in entry else raw_parts
+        if not raw_parts or not eff_parts or raw_parts[0] != PAD_DIR or eff_parts[0] != PAD_DIR:
             continue
-        parts = [part.decode() for part in raw_path]
-        if parts[0] != PAD_DIR:
-            continue
-        rel = "/".join(parts)
-        if why := unsafe_path(rel, windows=windows):
+        rel = "/".join(eff_parts)
+        raw_rel = "/".join(raw_parts)
+        if why := unsafe_path(rel, windows=windows) or (
+            unsafe_path(raw_rel, windows=windows) if raw_rel != rel else None
+        ):
             raise torrent.Unsafe(why)
         raw_length = entry.get(b"length")
         if type(raw_length) is not int:

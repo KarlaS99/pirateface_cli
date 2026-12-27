@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pirateface.client import api, torrent
 from pirateface.config import API
+from pirateface.listing import collisions
 from pirateface.seed import clients
 from pirateface.seed.dual_seed.hardlinks import (
     _apply_hardlinks,
@@ -44,7 +45,11 @@ def _complete_v10_entry(client, repo, old_v1, client_index):
 def _listed_files(repo, data):
     """(payload files, BEP 47 pad count, pad files to create) named by the v1.1 .torrent."""
     try:
-        return torrent.files_in(data), *_pad_files(data)
+        files = torrent.files_in(data)
+        bep47_count, pads = _pad_files(data)
+        if problem := next(collisions([rel for rel, _, _ in files] + [rel for rel, _ in pads]), None):
+            raise torrent.Unsafe(problem)
+        return files, bep47_count, pads
     except torrent.Unsafe as e:
         raise SeedError(f"{repo}'s v1.1 .torrent lists paths pf won't write: {e}") from e
 
