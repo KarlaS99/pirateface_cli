@@ -16,6 +16,8 @@ from pirateface.seed.user import SeedError
 TRACKERS = ["udp://tracker.test:6969/announce"]
 NAMES = ("id_ed25519", "id_ecdsa", "keys/ID_RSA", "vault.ppk", "bundle.p12", "bundle.pfx", "passwords.kdbx", "CERT.PEM")
 
+LICENSES = {"licenses": [{"id": "mit", "hfNames": ["mit"], "requiredFile": None}], "repoLicenses": []}
+
 
 class Stop(Exception):
     """The folder went on past the hashing."""
@@ -67,8 +69,13 @@ class KeyFiles(unittest.TestCase):
         with (
             patch.object(submit_command, "check_client_version"),
             patch.object(submit_command.hub, "gate_problem", return_value=None),
-            patch.object(submit_command, "plan_folder", return_value=({"sha": "1" * 40}, "a--b@" + "1" * 12, listed)),
-            patch.object(submit_command.hub, "licenses_or_fail", side_effect=Stop),
+            patch.object(
+                submit_command,
+                "plan_folder",
+                return_value=({"sha": "1" * 40, "cardData": {"license": "mit"}}, "a--b@" + "1" * 12, listed),
+            ),
+            patch.object(submit_command.hub, "licenses_or_fail", return_value=LICENSES),
+            patch.object(hybrid, "build", side_effect=Stop),  # past the key-file check: hashing starts
             patch.object(submit_command, "SEEDS", self.root / "seeds"),
             patch.object(submit_command.user, "read_key", return_value=None),
             patch.object(command.user, "load_key", return_value=None),

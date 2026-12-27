@@ -84,21 +84,25 @@ def check_hashes(repo, commit, files, sums, src, staged):
     return len(lfs)
 
 
-def choose_license(repo, hf_license, sums, licenses, answers):
-    """The Pirate Face license id to submit under; stops if it isn't listed or its required file is missing."""
+def pick_license(repo, hf_license, licenses, answers):
+    """The Pirate Face license id to submit under, settled before any hashing; stops if it isn't listed."""
     ids = hub.license_ids(licenses)
     approved = hub.approved_license(repo, licenses)
     if approved and hf_license in (approved, "other", "-"):
         # Approved one by one: with no license on Hugging Face, or "other" for a listed license, it takes the approved one.
-        lic = approved if hf_license == "-" or (hf_license == "other" and approved in ids) else hf_license
-    elif hf_license in ids:
-        lic = hf_license
-    elif hf_license == "-":
+        return approved if hf_license == "-" or (hf_license == "other" and approved in ids) else hf_license
+    if hf_license in ids:
+        return hf_license
+    if hf_license == "-":
         lic = answers.ask(f"    License ({', '.join(ids)}): ", "license")
         if lic is not None and lic not in ids:
             raise SeedError(f"Pirate Face lists only the licenses at {API}/policy")
-    else:
-        raise SeedError(f"license is {hf_license}; Pirate Face lists only the licenses at {API}/policy")
+        return lic
+    raise SeedError(f"license is {hf_license}; Pirate Face lists only the licenses at {API}/policy")
+
+
+def check_license_file(lic, sums, licenses):
+    """Stop if the license requires a file the torrent lacks or carries empty. Needs the checksums."""
     need = lic and hub.required_file(lic, licenses)
     if need and need not in sums:
         raise SeedError(
@@ -109,4 +113,3 @@ def choose_license(repo, hf_license, sums, licenses, answers):
             f"the {lic} license requires {need} in the torrent, but it is empty; "
             "download it into the model folder and rerun"
         )
-    return lic

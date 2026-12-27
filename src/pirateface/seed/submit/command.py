@@ -7,7 +7,7 @@ from pathlib import Path
 from pirateface._internal.atomic import write_bytes
 from pirateface._internal.folders import packing_name, repo_folder
 from pirateface.client import api
-from pirateface.config import SEEDS
+from pirateface.config import API, SEEDS
 from pirateface.seed import hub, package, proofs, user
 from pirateface.seed.per_file.command import seed_model
 from pirateface.seed.plan import plan_folder
@@ -24,9 +24,10 @@ from pirateface.seed.submit.request import confirm_and_post, confirm_terms
 from pirateface.seed.submit.validate import (
     check_client_version,
     check_hashes,
+    check_license_file,
     check_submit_args,
     check_web_seed,
-    choose_license,
+    pick_license,
 )
 from pirateface.seed.user import SeedError
 
@@ -37,11 +38,12 @@ __all__ = [
     "build_torrent",
     "check_client_version",
     "check_hashes",
+    "check_license_file",
     "check_web_seed",
-    "choose_license",
     "confirm_and_post",
     "confirm_terms",
     "evidence_for",
+    "pick_license",
     "print_dry_run",
     "request_body",
     "start_seeding",
@@ -115,6 +117,22 @@ def submit_new(
         raise SeedError(f"output folder {out} cannot be inside model folder {src}; pass --out outside it")
     save_dir = out / "files"
     answers = Answers(dry_run)
+    # Settle the license before hashing: a model can take hours to hash, and a question asked after that (or a
+    # -y run that can't answer it) wastes all of it.
+    licenses = hub.licenses_or_fail()
+    if direct:
+        hf_license = license or "-"
+    else:
+        hf_license = hub.license_id(answer.get("cardData") or {}, licenses)
+        if hf_license == "-" and not hub.approved_license(repo, licenses):
+            print(
+                f"    {repo} has no license on its Hugging Face model card. Pirate Face checks the submitted license"
+                f" against the card ({API}/policy): ask the publisher to add one, or ask Pirate Face to approve a"
+                " license for this repo."
+            )
+        if hf_license == "-" and license:
+            hf_license = license
+    lic = pick_license(repo, hf_license, licenses, answers)
     # The torrent carries this account's seeding tracker. Trackers are outside the info dict,
     # so the infohash is the same with or without a key.
     trackers = _submission_trackers(key)
@@ -124,18 +142,14 @@ def submit_new(
         torrent_path = out / f"{name}.torrent"
         write_bytes(torrent_path, data, mode=0o600 if key else None)
 
-        licenses = hub.licenses_or_fail()
         lfs = 0
         if direct:
             # Direct listing: not on Hugging Face. The revision is the torrent's v1 infohash.
             print("==> Direct listing: skipping the Hugging Face check")
-            revision, hf_license = revision or v1, license or "-"
+            revision = revision or v1
         else:
             lfs = check_hashes(repo, revision, files, sums, src, save_dir / name)
-            hf_license = hub.license_id(answer.get("cardData") or {}, licenses)
-            if hf_license == "-" and license:
-                hf_license = license
-        lic = choose_license(repo, hf_license, sums, licenses, answers)
+        check_license_file(lic, sums, licenses)
         evidence = evidence_for(repo, revision, lic, lfs, direct, command)
         body = request_body(repo, revision, lic, evidence, sums, data, v1, v2, save_dir / name / "README.md", web_seed)
 
