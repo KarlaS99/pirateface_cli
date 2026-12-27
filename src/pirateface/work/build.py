@@ -1,5 +1,6 @@
 """Builds one job's hybrid torrent by streaming its files, and checks the result against the job."""
 
+import contextlib
 import json
 import threading
 import time
@@ -22,6 +23,8 @@ from pirateface.work.resumable_hash import ResumableSHA256
 # {"blockProofParts": n} or {"blockProofsError": reason} in the submission, never the hashes.
 # This bound covers either optional field plus its JSON separators.
 _PROOF_FIELDS_ALLOWANCE = 256
+
+SAVE_BYTES = 64 << 20  # finished files a killed job may have to read again
 
 
 def _submission_size(job, files, torrent_size):
@@ -196,14 +199,24 @@ def build(
     def on_end(path, digest, size):
         sums[path] = (digest, size)
 
-    def on_file(path, hashes):
-        nonlocal partial
-        size, *rest = hashes
-        done.append({"path": path, "size": size, "sha256": sums[path][0], "hashes": [h.hex() for h in rest]})
-        partial = None
+    unsaved = 0  # bytes of finished files since the last save
+
+    def save():
+        """Save the progress. This writes the hashes of every finished file again, so not after each small one."""
+        nonlocal unsaved
         if blocks is not None:
             blocks.flush()
-        checkpoint.save_files(job, plen, have_proofs, done, name)
+        checkpoint.save_files(job, plen, have_proofs, done, name, partial=partial)
+        unsaved = 0
+
+    def on_file(path, hashes):
+        nonlocal partial, unsaved
+        size, *rest = hashes
+        partial = None  # first: a save never has the same file as finished and partial
+        done.append({"path": path, "size": size, "sha256": sums[path][0], "hashes": [h.hex() for h in rest]})
+        unsaved += size
+        if unsaved >= SAVE_BYTES or len(done) == len(files):
+            save()
 
     sizes = {f["path"]: f["size"] for f in files}
 
@@ -265,6 +278,11 @@ def build(
             on_piece=on_piece if piece_checkpoints else None,
             threads=threads,
         )
+    except BaseException:
+        if unsaved:
+            with contextlib.suppress(OSError):  # the first error is the one to report
+                save()
+        raise
     finally:
         # The caller keeps the heartbeat alive through proof upload and submission.
         progress.close()
