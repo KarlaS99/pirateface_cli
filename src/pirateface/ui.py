@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from unicodedata import east_asian_width
 
@@ -10,6 +11,7 @@ from pirateface.config import CACHE_DIR, flag
 
 QUIET = flag("PF_QUIET")
 SHOWN_FILES = 3  # a model's files named before "and N more"
+WORK_LOG_EVERY = 300.0  # seconds between work progress lines when the output is a log, not a terminal
 
 _lock = threading.Lock()
 _announced = set()
@@ -217,7 +219,10 @@ def repo_progress(repo_id):
 
 
 def work_progress(size):
-    """Byte progress for a streamed work job, shown in an interactive terminal."""
+    """Byte progress for a streamed work job: a bar in an interactive terminal, otherwise (a service's log) a line
+    every WORK_LOG_EVERY seconds, so a job that runs for hours or days shows it is moving."""
+    if not QUIET and not sys.stderr.isatty():
+        return _WorkLog(size)
     return tqdm(
         total=size,
         unit="B",
@@ -225,12 +230,42 @@ def work_progress(size):
         unit_divisor=1000,
         file=sys.stderr,
         dynamic_ncols=True,
-        disable=QUIET or not sys.stderr.isatty(),
+        disable=QUIET,
     )
+
+
+class _WorkLog:
+    """The progress bar's stand-in in a log: "progress  <done> of <total> (<percent>), <rate>/s" every few minutes.
+
+    The rate counts bytes read since the last line, not saved ones (work_reuse). A stalled job prints nothing: the
+    line is written when bytes arrive, so its absence in a log is the stall.
+    """
+
+    def __init__(self, total):
+        self.total = total
+        self.done = 0
+        self.read = 0  # bytes read since the last line
+        self.since = time.monotonic()
+
+    def update(self, n):
+        self.done += n
+        self.read += n
+        now = time.monotonic()
+        if now - self.since < WORK_LOG_EVERY:
+            return
+        share = f" ({100 * self.done / self.total:.1f}%)" if self.total else ""
+        print(f"    progress  {gb(self.done)} of {gb(self.total)}{share}, {_mb(self.read / (now - self.since))}/s")
+        self.since, self.read = now, 0
+
+    def close(self):
+        pass
 
 
 def work_reuse(progress, size):
     """Count saved bytes as progress without treating them as downloaded bytes."""
+    if isinstance(progress, _WorkLog):
+        progress.done += size
+        return
     if progress.disable or not size:
         return
     progress.n += size
