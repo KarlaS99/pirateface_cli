@@ -272,7 +272,8 @@ def info(data):
     """(name, v1 infohash, v2 infohash or None, single file?)"""
     ti = lt.torrent_info(data)
     v2 = ti.info_hashes().v2
-    return ti.name(), str(ti.info_hashes().v1), None if v2.is_all_zeros() else str(v2), ti.num_files() == 1
+    single = ti.num_files() == 1 and ti.files().file_path(0).replace(os.sep, "/") == ti.name().replace(os.sep, "/")
+    return ti.name(), str(ti.info_hashes().v1), None if v2.is_all_zeros() else str(v2), single
 
 
 def magnet(v1, v2, name=None, trackers=()):

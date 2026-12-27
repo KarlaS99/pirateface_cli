@@ -62,7 +62,13 @@ def _relative(ti, i):
     returns backslashes). The single place a torrent path becomes a relative one."""
     fs = ti.files()
     path = fs.file_path(i).replace(os.sep, "/")
-    return path.split("/", 1)[1] if fs.num_files() > 1 and "/" in path else path
+    if fs.num_files() > 1 and "/" in path:
+        return path.split("/", 1)[1]
+    if "/" in path and hasattr(ti, "name"):
+        prefix = f"{ti.name().replace(os.sep, '/')}/"
+        if path.startswith(prefix):
+            return path[len(prefix) :]
+    return path
 
 
 def _file_index(ti, filename):

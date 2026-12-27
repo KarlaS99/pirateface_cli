@@ -697,10 +697,7 @@ def _without_metadata(handle):
 def _file_indexes(ti):
     """{path: index} of a torrent's files, by the path the manifest names."""
     fs = ti.files()
-    # A torrent of one file in a folder keeps the folder in what _relative returns.
-    return {
-        _relative(ti, i).removeprefix(f"{ti.name()}/" if fs.num_files() == 1 else ""): i for i in range(fs.num_files())
-    }
+    return {_relative(ti, i): i for i in range(fs.num_files())}
 
 
 def _checked(handle):
