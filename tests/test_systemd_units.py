@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 UNITS = {
     "pirateface-smart-seed.service": "smart-seed",
-    "pirateface-work.service": "work",
+    "pirateface-work.service": "seed --build",  # pf work is deprecated (#652)
 }
 
 

@@ -1,4 +1,4 @@
-# Pirate Face work: build queued models from Hugging Face and submit them.
+# Pirate Face build worker: build queued models from Hugging Face and submit them.
 # No model bytes are written to disk.
 #
 # User unit, no root needed. Install:
@@ -7,20 +7,20 @@
 #   systemctl --user enable --now pirateface-work
 #   loginctl enable-linger "$USER"   # survive logout and reboot
 #
-# Add flags without editing this file, for example --log-json or
-# --seed --budget 500G:
+# Add flags without editing this file, for example --max-size 0 (any size) or
+# --budget 500G (also keep and seed what it builds):
 #   systemctl --user edit pirateface-work
 # Logs: journalctl --user -u pirateface-work -f
 # See docs/systemd.md.
 
 [Unit]
-Description=Pirate Face work (build queued models)
+Description=Pirate Face build worker (build queued models)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/pf work -y
+ExecStart=%h/.local/bin/pf seed --build
 Restart=on-failure
 RestartSec=30
 TimeoutStopSec=120

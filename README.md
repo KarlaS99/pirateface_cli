@@ -169,7 +169,7 @@ Schema 1 reports `upload_Bps` and `download_Bps` in payload bytes per second, `p
 
 ## Run it as a service
 
-`pf smart-seed` and `pf work` keep running until stopped. User units in [`systemd/`](systemd/) start them at login, restart them after a crash, and, with `loginctl enable-linger`, keep them running across reboots without a login session. No root needed. See [`docs/systemd.md`](docs/systemd.md).
+`pf smart-seed` and `pf seed --build` keep running until stopped. User units in [`systemd/`](systemd/) start them at login, restart them after a crash, and, with `loginctl enable-linger`, keep them running across reboots without a login session. No root needed. See [`docs/systemd.md`](docs/systemd.md).
 
 ## When a torrent is behind the listing
 
