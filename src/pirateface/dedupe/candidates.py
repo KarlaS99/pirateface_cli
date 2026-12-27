@@ -4,6 +4,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
+from pirateface._internal.files import is_link
 from pirateface._internal.regex import DIGEST
 
 DEFAULT_CACHE = Path.home() / ".cache" / "huggingface" / "hub"
@@ -14,12 +15,8 @@ def _cache_root():
     return Path(raw) if raw else DEFAULT_CACHE
 
 
-def _is_linked(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def _is_real_dir(path):
-    return not _is_linked(path) and path.is_dir()
+    return not is_link(path) and path.is_dir()
 
 
 def _file_snapshot(st, *, include_ctime=True):
@@ -51,7 +48,7 @@ def _stat_entry(blob, errors, where, kind, repo_name):
 
 def _can_enter(path, errors, where):
     """Whether path is a real directory; a symlinked one is reported in errors and never followed."""
-    if _is_linked(path):
+    if is_link(path):
         errors.append(f"{where}: skipped symlinked directory")
         return False
     return _is_real_dir(path)

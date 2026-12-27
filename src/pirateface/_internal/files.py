@@ -1,4 +1,4 @@
-"""One way to ask whether a path is a regular file of a given size."""
+"""Shared path checks: whether a path is a regular file of a given size, and whether it is a link."""
 
 import sys
 
@@ -25,3 +25,9 @@ def warn_skip(source):
     not a warning."""
     if source is not None and (source.is_file() or source.exists()):
         print(skip_line(source), file=sys.stderr)
+
+
+def is_link(path):
+    """A symlink, or a Windows directory junction. A junction is not a symlink to is_symlink(), and it needs no
+    administrator rights to create, so both have to be checked."""
+    return path.is_symlink() or path.is_junction()

@@ -8,17 +8,13 @@ from pathlib import Path
 
 import libtorrent as lt
 
+from pirateface._internal.files import is_link
 from pirateface._internal.folders import repo_folder
 from pirateface._internal.skip import is_skipped_dir, is_skipped_path
 from pirateface.config import SEEDS
 from pirateface.listing import collisions, listing_problems, unsafe_path
 
 HF_HUB = ("models--", "datasets--", "spaces--")
-
-
-def _is_junction(p):
-    """Windows directory junction or mount point, true on Windows. Other OSes have no junction concept."""
-    return getattr(os.path, "isjunction", None) is not None and os.path.isjunction(p)
 
 
 def _is_hex(name, lengths):
@@ -124,14 +120,14 @@ def clear_links(dest):
     """Remove the links an earlier run left under dest, and the folders that empties. Real files stay:
     dest can hold the user's files, or files their torrent client downloaded. A symlinked dir, junction
     or other link to a folder outside dest is never walked and never removed: it is left alone."""
-    if not dest.is_dir() or dest.is_symlink() or _is_junction(dest):
+    if not dest.is_dir() or is_link(dest):
         return
     dirs_seen = []
     for d, dirs, names in os.walk(dest, topdown=True, followlinks=False):
-        dirs[:] = [x for x in dirs if not (Path(d, x).is_symlink() or _is_junction(Path(d, x)))]
+        dirs[:] = [x for x in dirs if not is_link(Path(d, x))]
         for n in names:
             p = Path(d, n)
-            if p.is_symlink() or _is_junction(p):
+            if is_link(p):
                 p.unlink()
         if Path(d) != dest:
             dirs_seen.append(Path(d))
@@ -195,7 +191,7 @@ def stage(src, dest):
         kept = []
         for n in dirs:
             p = Path(d, n)
-            if p.is_symlink() or _is_junction(p):
+            if is_link(p):
                 if _allowed_link(p.resolve(), src_root):
                     kept.append(n)
                     folders[real][n] = p.resolve()
@@ -217,7 +213,7 @@ def stage(src, dest):
             if is_skipped_path(rel):
                 skipped.append(rel)
                 continue  # a skipped file: left out, not refused
-            if (full.is_symlink() or _is_junction(full)) and not _allowed_link(full.resolve(), src_root):
+            if is_link(full) and not _allowed_link(full.resolve(), src_root):
                 raise LinkError(f"{full} links outside the model folder: {full.resolve()}")
             included.append(rel)
     _refuse_double_paths(src_root, walked, folders, filled)

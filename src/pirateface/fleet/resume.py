@@ -17,6 +17,7 @@ import libtorrent as lt
 
 from pirateface import ui
 from pirateface._internal.atomic import write_bytes
+from pirateface._internal.files import is_link
 from pirateface.client import alerts
 from pirateface.fleet.store import RESUME_DIR, file_path, is_resume_data, torrent_dir
 
@@ -68,14 +69,10 @@ def expect_fetched(fleet_dir, infohash, ti, fetched=(), unsure=()):
         files[path] = now[path]
 
 
-def _is_link(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def _safe_dest(fleet_dir, torrent):
     """Target path when it stays inside fleet_dir/resume and neither folder nor file is a symlink or junction."""
     folder, dest = fleet_dir / RESUME_DIR, _path(fleet_dir, torrent)
-    if dest.parent != folder or "\\" in dest.name or _is_link(folder) or _is_link(dest):
+    if dest.parent != folder or "\\" in dest.name or is_link(folder) or is_link(dest):
         return None
     return dest
 
@@ -195,13 +192,13 @@ def prune_resume(fleet_dir, held):
     """Delete resume files of torrents no longer held, and temp files a killed save left."""
     folder = fleet_dir / RESUME_DIR
     with contextlib.suppress(OSError):
-        if _is_link(folder):  # what is behind it is the user's
+        if is_link(folder):  # what is behind it is the user's
             return
         keep = {_path(fleet_dir, entry.infohash) for entry in held.entries}
         keep |= {_path(fleet_dir, entry) for entry in held.entries if not entry.partial}
         for path in folder.glob("*"):
             with contextlib.suppress(OSError):
-                if path not in keep and not _is_link(path) and is_resume_data(fleet_dir, path):
+                if path not in keep and not is_link(path) and is_resume_data(fleet_dir, path):
                     path.unlink(missing_ok=True)
 
 

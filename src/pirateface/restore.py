@@ -8,6 +8,7 @@ from pathlib import Path
 import libtorrent as lt
 
 from pirateface import ui
+from pirateface._internal.files import is_link
 from pirateface.client import api
 from pirateface.config import API
 from pirateface.seed import user
@@ -139,12 +140,6 @@ def _scrub(data):
     return info_only
 
 
-def _linked(p):
-    """A symlink, or a Windows directory junction. A junction is not a symlink to is_symlink(), and it needs no
-    administrator rights to create, so both have to be checked."""
-    return p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
-
-
 def _torrents_in(root):
     """Every .torrent under root without leaving it. The walk is written out instead of using rglob because what
     a linked directory does differs by interpreter: 3.12 walks through a symlinked directory, 3.13 does not, and
@@ -152,8 +147,8 @@ def _torrents_in(root):
     found = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         here = Path(dirpath)
-        dirnames[:] = [d for d in dirnames if not _linked(here / d)]
-        found += [here / f for f in filenames if f.lower().endswith(".torrent") and not _linked(here / f)]
+        dirnames[:] = [d for d in dirnames if not is_link(here / d)]
+        found += [here / f for f in filenames if f.lower().endswith(".torrent") and not is_link(here / f)]
     return sorted(found)
 
 

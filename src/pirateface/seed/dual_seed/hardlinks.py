@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import NamedTuple
 
-from pirateface._internal.files import size_matches
+from pirateface._internal.files import is_link, size_matches
 from pirateface.client import api
 from pirateface.listing import unsafe_path
 from pirateface.seed import package
@@ -23,14 +23,6 @@ class HardlinkPlan(NamedTuple):
     to_link: list  # (source file, new file)
     reused: list  # (source file, existing file on the same inode)
     to_zero_pads: list  # (new pad file, size)
-
-
-def _is_junction(path):
-    return getattr(os.path, "isjunction", None) is not None and os.path.isjunction(path)
-
-
-def _is_link(path):
-    return path.is_symlink() or _is_junction(path)
 
 
 def _source_root(entry, save_dir, old_v1, key=None):
@@ -73,7 +65,7 @@ def _verify_on_disk(repo, source_path, files):
 
 def _check_dest_root(save_dir, dest_root, source_path):
     """Validate that dest_root does not exist as a file or symlink/junction."""
-    if _is_link(dest_root):
+    if is_link(dest_root):
         try:
             resolved = dest_root.resolve(strict=True)
         except OSError:
@@ -99,7 +91,7 @@ def _nearest_existing_dir(dst_file, dest_root, save_dir):
         cur = cur.parent
     nearest = save_dir
     for ancestor in reversed(ancestors):
-        if _is_link(ancestor):
+        if is_link(ancestor):
             raise SeedError(f"{ancestor} is a link under {dest_root}; remove it first")
         if ancestor.exists():
             if not ancestor.is_dir():
@@ -114,7 +106,7 @@ def _same_inode(stat_a, stat_b):
 
 def _payload_already_linked(save_dir, src_file, src_stat, dst_file):
     """True when dst_file is already a hardlink of src_file, False when its path is free. Anything else there raises."""
-    if _is_link(dst_file):
+    if is_link(dst_file):
         raise SeedError(f"{dst_file} already exists as a link; remove it first")
     if not dst_file.exists():
         return False
@@ -154,7 +146,7 @@ def _plan_payload(save_dir, dest_root, source_path, files, single_source):
 
 def _pad_already_present(dst_pad, pad_size):
     """True when dst_pad is already a file of pad_size bytes, False when its path is free. Anything else raises."""
-    if _is_link(dst_pad):
+    if is_link(dst_pad):
         raise SeedError(f"{dst_pad} already exists as a link; remove it first")
     if not dst_pad.exists():
         return False
