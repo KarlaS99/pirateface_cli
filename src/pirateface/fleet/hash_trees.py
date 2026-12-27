@@ -53,6 +53,8 @@ def _memory():
 class Handle:
     """A torrent handle that stays valid while its torrent is removed and added again."""
 
+    reopen_failed = False
+
     def __init__(self, atp):
         self.lock, self.factor, self.complete = threading.RLock(), None, False
         self.patience, self.rate = QUIET_SECONDS, 0
@@ -162,20 +164,37 @@ def add_metadata(handle, atp):
     return True
 
 
+class ReopenError(Exception):
+    """The previous handle was removed, but no replacement was added."""
+
+
 def _add_again(handle, atp):
     """Replace the torrent in the session; what it had downloaded is in atp. Call with the handle's lock."""
     atp.flags = handle.raw.flags()
+    if atp.ti is None:  # libtorrent consumed this flag on first add, before the file list arrived
+        atp.flags |= lt.torrent_flags.default_dont_download
     _get_session().remove_torrent(handle.raw)
-    handle.open(atp)
+    try:
+        handle.open(atp)
+    except (OSError, RuntimeError) as e:
+        handle.reopen_failed = True  # a cancelled fetch never sees the worker's exception
+        raise ReopenError(str(e)) from e
 
 
-def look_for_peers(handle):
+def look_for_peers(handle, priorities=None):
     """Add a torrent again that waited for its turn: its peers left, and libtorrent would try them again only a
-    minute later."""
+    minute later. An empty list requests just the metadata. None keeps the previous selection."""
     with handle.lock:
         if data := alerts.resume_data(handle.raw):
             atp = lt.read_resume_data(data)
             atp.ti = handle.raw.torrent_file()
+            if priorities is not None and atp.ti is not None:
+                priorities = list(priorities)  # a cancelled fetch can clear its queued selection
+                if not priorities:
+                    return  # the file list arrived while libtorrent saved its resume data
+                # File priorities change asynchronously. The snapshot can still hold the previous selection.
+                atp.file_priorities = priorities
+                atp.piece_priorities = []  # derive these from the new files, too
             # As at first. One that knows its hashes by now is not watched any more: nothing would lift the limit.
             handle.rate = 0 if handle.complete or not handle.factor else handle.slowest()
             _add_again(handle, atp)

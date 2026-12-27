@@ -123,9 +123,13 @@ def _in_background(call, *args):
 
 
 def _open_handle(model, fleet_dir, handles):
-    """The open handle for this model, adding its torrent when none is held, and whether this call added it. Torrents
-    whose hashes must come from peers take turns: learning those of several at once takes several times the memory."""
+    """The open handle, whether this call added it and whether to reconnect after selecting the files.
+    Torrents whose hashes must come from peers take turns: learning several at once multiplies memory use."""
     held = handles.get(model.infohash)
+    # is_valid waits for an in-flight metadata reconnect. Removal itself can still be asynchronous.
+    if held is not None and (not held.is_valid() or held.reopen_failed):
+        handles.pop(model.infohash)
+        held = None
     if held is None:
         atp = yield from _in_background(_torrent_params, model)
         learns = hash_trees.must_learn(atp)
@@ -146,9 +150,7 @@ def _open_handle(model, fleet_dir, handles):
     h = handles[model.infohash]
     if learns:
         h.take_turn()
-    if held is not None and waited:
-        yield from _in_background(hash_trees.look_for_peers, h)
-    return h, held is None
+    return h, held is None, held is not None and waited
 
 
 def _wait_for_metadata(model, h, created, handles):
@@ -189,7 +191,7 @@ def _match_plan_files(model, files, find):
 
 
 def _prioritise(model, h, ti, pairs):
-    """Prioritise the plan's files and pieces, and return their indices and total size."""
+    """Prioritise the plan's files and pieces, and return their indices, total size and priorities."""
     indices = [i for _, i in pairs]
     wanted = [0] * ti.num_files()
     for i in indices:
@@ -198,7 +200,7 @@ def _prioritise(model, h, ti, pairs):
     h.prioritize_pieces(_pieces_for(ti, indices))
     total = sum(ti.files().file_size(i) for i in indices)
     ui.smart_seed_banner(model.repo_id, [file.path for file, _ in pairs], total)
-    return indices, total
+    return indices, total, wanted
 
 
 def _stop_wanting(h, ti):
@@ -329,24 +331,44 @@ def fetch_model(model, files, fleet_dir, handles, sharing, started=lambda name, 
     directory, the files placed). Raises FetchError when this cycle cannot get every byte; files already on disk from an
     earlier attempt are re-checked by libtorrent, not rewritten, and a mid-download failure carries the files that did
     arrive. started(folder name, files) is called before any of their bytes are written."""
-    h, created = yield from _open_handle(model, fleet_dir, handles)
+    h, created, reconnect = yield from _open_handle(model, fleet_dir, handles)
     try:
-        return (yield from _fetch_files(model, files, fleet_dir, handles, h, created, sharing, started))
+        return (yield from _fetch_files(model, files, fleet_dir, handles, h, created, reconnect, sharing, started))
+    except hash_trees.ReopenError as e:
+        raise FetchError(f"{model.repo_id}: {e}") from e
     finally:
+        if h.reopen_failed and handles.get(model.infohash) is h:
+            handles.pop(model.infohash, None)
         h.turn = None  # its peers leave now, so few hashes still come: the next torrent need not wait for them
 
 
-def _fetch_files(model, files, fleet_dir, handles, h, created, sharing, started):
+def _fetch_files(model, files, fleet_dir, handles, h, created, reconnect, sharing, started):
     """fetch_model, once the torrent is open."""
+    had_metadata = h.status().has_metadata
+    if reconnect and not had_metadata:  # a magnet needs peers to get the file list first
+        yield from _in_background(hash_trees.look_for_peers, h, [])
     yield from _wait_for_metadata(model, h, created, handles)
     ti = h.torrent_file()
     _refuse_unsafe(model, h, ti, handles)
     pairs = _match_plan_files(model, files, lambda path: _file_index(ti, path))
     started(ti.name(), [file for file, _ in pairs])
-    indices, total = _prioritise(model, h, ti, pairs)
+    indices = [i for _, i in pairs]
+    wanted = []
     whole = False
     try:
         try:
+            indices, total, wanted = _prioritise(model, h, ti, pairs)
+            # With no files selected the torrent looked finished, even to peers that just sent its metadata.
+            # A newly added .torrent is still finding peers: reconnect only reused handles and magnets that just
+            # received their metadata, so a fresh handle is not torn down mid-handshake.
+            if not reconnect and (not created or not had_metadata):
+                # Peers can leave during a startup lookup or just after sending a new magnet's file list.
+                status = h.status(0)
+                reconnect = (
+                    status.list_peers and not status.num_peers and status.total_wanted_done < status.total_wanted
+                )
+            if reconnect:
+                yield from _in_background(hash_trees.look_for_peers, h, wanted)
             yield from watch_download(
                 h,
                 ti,
@@ -357,13 +379,17 @@ def _fetch_files(model, files, fleet_dir, handles, h, created, sharing, started)
                 deadline_seconds=DEADLINE_SECONDS,
                 sharing=sharing,
             )
-        except GeneratorExit:  # the caller stops it here
-            _stop_wanting(h, ti)
-            raise
         except (RuntimeError, TimeoutError) as e:
             # A stall or an error mid-download: whatever is already whole stays on disk and is recorded, so
             # the next attempt re-checks it instead of starting over.
             raise _stall_error(model, fleet_dir, h, ti, pairs, e) from e
+        except hash_trees.ReopenError:
+            wanted.clear()  # cancel a queued reconnect before it can restore this selection
+            raise
+        except BaseException:  # the caller stops it here, or a disk or pipe error ends the fetch
+            wanted.clear()  # cancel a queued reconnect before it can restore this selection
+            _stop_wanting(h, ti)
+            raise
         yield from _in_background(alerts.flush_to_disk, h)
         whole = True
     finally:

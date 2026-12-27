@@ -13,7 +13,8 @@ freshness._wait_for_checks  # @atexit.register: runs at interpreter exit
 rescue._wait_for_rescues  # @atexit.register: runs at interpreter exit
 torrent._cleanup  # @atexit.register: runs at interpreter exit
 _.flags  # libtorrent add_torrent_params.flags, read by libtorrent (client/torrent.py)
-_.file_priorities  # libtorrent add_torrent_params.file_priorities, read by libtorrent (magnet.py, client/torrent/meta.py)
+_.file_priorities  # libtorrent add_torrent_params.file_priorities, read by libtorrent (magnet.py, client/torrent/meta.py, fleet/hash_trees.py)
+_.piece_priorities  # libtorrent add_torrent_params.piece_priorities, read by libtorrent (fleet/hash_trees.py)
 _.download_limit  # libtorrent add_torrent_params.download_limit, read by libtorrent (fleet/hash_trees.py)
 _.renamed_files  # libtorrent add_torrent_params.renamed_files, read by libtorrent (client/torrent/per_file.py, fleet/per_file.py)
 _.total_uploaded  # libtorrent add_torrent_params.total_uploaded, read by libtorrent (fleet/resume.py)
