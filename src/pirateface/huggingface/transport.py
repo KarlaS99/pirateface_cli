@@ -1,9 +1,11 @@
 """huggingface_hub HTTP transport that answers in Hugging Face's place: for repos only Pirate Face has, and for
 any repo Pirate Face lists while Hugging Face does not answer."""
 
+import contextvars
 import re
 import sys
 import urllib.parse
+from dataclasses import dataclass
 
 from pirateface import ui
 from pirateface.client import api
@@ -15,8 +17,23 @@ INFO = re.compile(r"/api/models/([\w.-]+/[\w.-]+)(?:/revision/([^/]+))?")
 TREE = re.compile(r"/api/models/([\w.-]+/[\w.-]+)/tree/([^/]+)(?:/(.+))?")
 RESOLVE = re.compile(r"/([\w.-]+/[\w.-]+)/resolve/([^/]+)/(.+)")
 PF_NAMESPACE = "pirateface"
+HUB = "https://huggingface.co"
 # (repo_id, path) -> the listing that file's metadata came from, so the hook checks the bytes against it.
 ANSWERED = {}
+
+
+@dataclass
+class Download:
+    repo_id: str
+    # None until we see the actual HEAD. A custom transport may bypass us, and cached Xet trees skip HEAD.
+    authenticated: bool | None
+
+
+DOWNLOAD = contextvars.ContextVar("pirateface_download", default=None)
+
+
+def authenticated(headers):
+    return any(str(name).lower() in ("authorization", "cookie") for name in headers or ())
 
 
 def report_unreadable(repo_id, next_step):
@@ -87,36 +104,83 @@ def _wrap(http):
     import httpx2
     from huggingface_hub import constants
 
+    def hub_read(request):
+        return (
+            request.method in ("GET", "HEAD")
+            and request.url.scheme == "https"
+            and request.url.host == "huggingface.co"
+            and request.url.port is None
+        )
+
+    def remember_response(response):
+        # httpx2 copies extensions to the next request even when it drops Authorization or Cookie.
+        # Response hooks also see redirects through mounts that bypass our transport.
+        request = response.request
+        signed = authenticated(request.headers)
+        if response.has_redirect_location and (signed or not hub_read(request)):
+            request.extensions["pirateface_skip"] = True
+        download = DOWNLOAD.get()
+        if download is None:
+            return
+        if signed:
+            download.authenticated = True
+        elif (
+            download.authenticated is None
+            and request.method == "HEAD"
+            and hub_read(request)
+            and not request.extensions.get("pirateface_skip")
+            and request.url.path.startswith(f"/{download.repo_id}/resolve/")
+        ):
+            download.authenticated = False
+
     class Transport(httpx2.BaseTransport):
         def __init__(self, inner):
-            self.inner, self.host = inner, urllib.parse.urlsplit(constants.ENDPOINT).hostname
+            self.inner = inner
 
         def handle_request(self, request):
-            raw_path = request.url.path if request.url.host == self.host else ""
-            if raw_path and (answered := self._answer(request, raw_path, api.pf_only, PF_NAMESPACE)):
+            # Missing or unreachable is indistinguishable from private on a signed-in or custom Hub.
+            # Anonymous requests are answered for any repo; signed-in ones only for the pirateface namespace.
+            download = DOWNLOAD.get()
+            signed = authenticated(request.headers)
+            if signed and download is not None:
+                download.authenticated = True  # a credential may come from the HTTP client itself
+            if (
+                not hub_read(request)
+                or request.extensions.get("pirateface_skip")
+                or constants.ENDPOINT != HUB
+                or constants.HF_HUB_OFFLINE
+            ):
+                return self.inner.handle_request(request)
+            # httpx2's .path is already decoded. Keep escapes until after matching the path segments.
+            raw_path = request.url.raw_path.partition(b"?")[0].decode("ascii")
+            # A custom transport may still sign the request. Only preempt the stock transport.
+            if type(self.inner) is httpx2.HTTPTransport and (
+                answered := self._answer(request, raw_path, api.pf_only, PF_NAMESPACE)
+            ):
                 return answered
+            if signed or (download is not None and download.authenticated):
+                return self.inner.handle_request(request)
             try:
                 response = self.inner.handle_request(request)
             except httpx2.TransportError:
                 # No answer at all (DNS, refused, timeout, proxy): Pirate Face answers for what it lists.
-                if raw_path and (answered := self._answer(request, raw_path, listing)):
+                if answered := self._answer(request, raw_path, listing):
                     return answered
                 raise
-            # Hugging Face says "repository not found" as a 401 (no token) or 404 RepositoryNotFound (with one):
+            # Hugging Face says "repository not found" as a 401 or 404 RepositoryNotFound:
             # an answer, so only a repo only Pirate Face has is answered. A 5xx or 408 is no answer at all.
-            # A 401 on a request that carried a credential is an auth failure, not "not found": the repo id
-            # is never sent to Pirate Face for it.
-            authenticated = request.headers.get("Authorization") is not None
             missing = response.status_code == 401 or response.headers.get("X-Error-Code") == "RepositoryNotFound"
-            missing = missing and not (response.status_code == 401 and authenticated)
             down = response.status_code == 408 or response.status_code >= 500
             find = listing if down else api.pf_only if missing else None
-            if raw_path and find and (answered := self._answer(request, raw_path, find)):
+            if find and (answered := self._answer(request, raw_path, find)):
                 response.close()
                 return answered
             return response
 
         def _answer(self, request, raw_path, find, namespace=None):
+            if namespace != PF_NAMESPACE and authenticated(request.headers):
+                # Credentials added by the inner transport; the pirateface namespace still answers.
+                return None
             for pattern, answer, repo, rest in _requests_in(raw_path, namespace):
                 found = _look_up(find, repo)
                 if not found:
@@ -138,7 +202,10 @@ def _wrap(http):
 
     def factory():
         client = make()
+        client.event_hooks["response"].append(remember_response)
         client._transport = Transport(client._transport)
+        if hasattr(client, "_mounts"):
+            client._mounts = {p: (None if t is None else Transport(t)) for p, t in client._mounts.items()}
         return client
 
     http.set_client_factory(factory)

@@ -1,16 +1,18 @@
 """Swap huggingface_hub's file download for a torrent download, checked against Hugging Face's fingerprint."""
 
 import contextlib
-import contextvars
 import functools
 import hashlib
 import inspect
 import os
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from pirateface import config, ui
+from pirateface._internal import http
 from pirateface._internal.regex import DIGEST
 from pirateface.client import api, torrent
 from pirateface.huggingface import transport
@@ -19,7 +21,6 @@ from pirateface.index import mirror
 FUNC = "_download_to_tmp_and_move"
 # FUNC isn't passed the repo id, so the outer functions record it here.
 OUTER = ("_hf_hub_download_to_cache_dir", "_hf_hub_download_to_local_dir")
-_repo = contextvars.ContextVar("pirateface_repo", default=(None, None))
 
 
 def log(msg):
@@ -39,21 +40,24 @@ def install(file_download):
         try:
             bound = signature.bind(*args, **kwargs).arguments
             dest = Path(bound["destination_path"])
-            if dest.exists() and not bound.get("force_download"):
-                return original(*args, **kwargs)
+            cached = dest.exists() and not bound.get("force_download")
             name = bound["filename"]
             etag = bound["etag"]
         except Exception:
             # A huggingface_hub update renamed or dropped these arguments: let the original call raise,
             # never let the hook itself break the download.
             return original(*args, **kwargs)
+        download = transport.DOWNLOAD.get()
+        if cached or download is None:
+            return original(*args, **kwargs)
+        if transport.authenticated(bound.get("headers")):
+            download.authenticated = True
         if config.flag("PF_HF_FIRST"):
             try:
                 return original(*args, **kwargs)
             except Exception as e:
                 if _auth_failure(e):
                     raise
-                log(f"{name}: Hugging Face failed; the file is coming from the swarm")
                 with contextlib.suppress(Exception):
                     if _from_torrent(name, etag, dest):
                         return None
@@ -85,31 +89,77 @@ def _hide_token_nag():
 
 
 def _auth_failure(error):
-    """True only for an HF 401 on a request that carried a credential: a wrong or expired token, not a
-    "not found" answer (which is what a tokenless 401 is). The swarm is never asked about such a repo."""
+    """Don't treat a refused credential as a missing model (which a tokenless 401 can mean)."""
     response = getattr(error, "response", None)
     status = getattr(response, "status_code", None)
     if status is None:
         status = getattr(error, "status_code", None)
-    if status != 401:
+    if status not in (401, 403):
         return False
-    request = getattr(response, "request", None)
-    headers = getattr(request, "headers", None)
-    if not headers:
+    if (download := transport.DOWNLOAD.get()) and download.authenticated is not False:
+        return True
+    try:
+        request = getattr(response, "request", None)
+    except RuntimeError:  # httpx2 response without a request
         return False
-    return any(str(k).lower() == "authorization" for k in headers)
+    return transport.authenticated(getattr(request, "headers", None))
 
 
 def _remember_repo(outer):
+    from huggingface_hub import constants
+
     @functools.wraps(outer)
     def wrapper(*args, **kwargs):
-        token = _repo.set((kwargs.get("repo_type"), kwargs.get("repo_id")))
+        repo_id = kwargs.get("repo_id")
+        if (
+            kwargs.get("repo_type") not in (None, "model")
+            or kwargs.get("local_files_only")
+            or constants.HF_HUB_OFFLINE
+            or (kwargs.get("endpoint") or constants.ENDPOINT).rstrip("/") != transport.HUB
+        ):
+            repo_id = None
+        # The Hub removes Authorization from these headers in place before following a CDN redirect.
+        # No header here does not prove anonymity: the client can add credentials later.
+        authenticated = True if kwargs.get("token") or transport.authenticated(kwargs.get("headers")) else None
+        token = transport.DOWNLOAD.set(transport.Download(repo_id, authenticated) if repo_id else None)
         try:
             return outer(*args, **kwargs)
         finally:
-            _repo.reset(token)
+            transport.DOWNLOAD.reset(token)
 
     return wrapper
+
+
+# repo_id -> (expires_at, is_public). Thread-safe because downloads can run in parallel.
+_PUBLIC_CACHE = {}
+_PUBLIC_CACHE_LOCK = threading.Lock()
+_PUBLIC_TTL = {True: 300, False: 60}
+
+
+def _public(repo_id):
+    """Confirm a possibly signed-in download is public before sending its name to the site, even for rescue.
+    Ask the Hub anonymously, outside our own transport: a Pirate Face answer is not evidence."""
+    now = time.monotonic()
+    with _PUBLIC_CACHE_LOCK:
+        cached = _PUBLIC_CACHE.get(repo_id)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+    try:
+        status, model = http.request_json(
+            f"{transport.HUB}/api/models/{repo_id}?expand=private&expand=gated", 5, policy=http.NO_REDIRECTS
+        )
+        public = (
+            status == 200
+            and isinstance(model, dict)
+            and model.get("id") == repo_id
+            and model.get("private") is False
+            and model.get("gated") is False
+        )
+    except Exception:
+        public = False
+    with _PUBLIC_CACHE_LOCK:
+        _PUBLIC_CACHE[repo_id] = (time.monotonic() + _PUBLIC_TTL[public], public)
+    return public
 
 
 def _accept_terms():
@@ -118,12 +168,21 @@ def _accept_terms():
 
 
 def _from_torrent(filename, etag, dest):
-    repo_type, repo_id = _repo.get()
-    if repo_id is None or repo_type not in (None, "model"):
+    download = transport.DOWNLOAD.get()
+    if download is None:
         return False
     if config.SWARM_UPLOAD_RATE_ERROR:
         # Hook mode runs inside another Python program: never let a mistyped PF_MAX_UPLOAD_RATE raise SystemExit.
         raise torrent.Unavailable(config.SWARM_UPLOAD_RATE_ERROR)
+    repo_id = download.repo_id
+    if (
+        download.authenticated is not False
+        and repo_id.split("/")[0].lower() != transport.PF_NAMESPACE
+        and not _public(repo_id)
+    ):
+        return False
+    if config.flag("PF_HF_FIRST"):
+        log(f"{ui.printable(filename)}: Hugging Face failed; trying the swarm")
     # Set when Pirate Face answered for Hugging Face: the etag is then the listing's sha256 (or the cached
     # index's stand-in), and there is no Hugging Face to finish the file if the swarm stalls.
     answered = transport.ANSWERED.get((repo_id, filename))
