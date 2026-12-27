@@ -111,7 +111,7 @@ class _Packing:
         self.decision, self.held, self.fleet_dir = decision, held, fleet_dir
         self.budget_bytes, self.reserve = budget_bytes, reserve
         self.protected, self.incomplete = protected, incomplete
-        self.occupied = self.used = store.occupied_bytes(fleet_dir, held)  # used: without what the reserve drops
+        self.occupied = store.occupied_bytes(fleet_dir, held)
         self.ranks = _ranks(plan)
         self.evict_pool = _eviction_candidates(plan, held, self.ranks, protected, incomplete)
 
@@ -124,16 +124,15 @@ class _Packing:
         if room + need > self.budget_bytes:
             self._skip_too_big(model, file, need, mine)
             return False
+        growth = room + need - self.occupied
+        if self.occupied + growth > min(self.budget_bytes, max(self.budget_bytes - self.reserve, self.occupied)):
+            self._skip(model, file, "the space left is held for models built here")
+            return False
         if evicting or mine:
             spoken_for = {id(entry) for entry in evicting} | {id(entry) for entry in mine}
             self.evict_pool = [entry for entry in self.evict_pool if id(entry) not in spoken_for]
-        growth = room + need - self.occupied
-        self.occupied += growth
-        if self.used + growth > min(self.budget_bytes, max(self.budget_bytes - self.reserve, self.used)):
-            self._skip(model, file, "the space left is held for models built here")
-            return False
         self.decision.evictions.extend(evicting)
-        self.used += growth
+        self.occupied += growth
         return True
 
     def _partials_of(self, model, file):
@@ -188,8 +187,7 @@ class _Packing:
         ]
         if spare and self.occupied > self.budget_bytes:
             self.decision.evictions.extend(spare)
-            freed = self._disk_bytes(spare)
-            self.occupied, self.used = self.occupied - freed, self.used - freed
+            self.occupied -= self._disk_bytes(spare)
         else:
             self.evict_pool = spare + self.evict_pool
 
