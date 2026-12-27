@@ -82,6 +82,7 @@ class _Xet:
         self._lock = threading.Lock()
         self._auth_url = self._session = self._group = None
         self.resting_until = 0.0
+        self.files = {}  # how to read each listed file from Xet, by its address and size
 
     def _open(self, auth_url, connections):
         """The session for auth_url, which names a repo and its revision."""
@@ -177,7 +178,9 @@ _xet = _Xet()
 
 
 def _usable_xet():
-    """Whether this machine has an hf_xet that can be imported and is known to be new enough."""
+    """Whether Xet is not turned off, and this machine has an hf_xet that can be imported and is known to be new enough."""
+    if os.environ.get("HF_HUB_DISABLE_XET", "").upper() in ("1", "ON", "YES", "TRUE"):
+        return False
     try:
         import hf_xet  # noqa: F401
 
@@ -193,9 +196,24 @@ def _xet_source(redirect, headers, host):
     link, digest = _XET_AUTH.search(redirect.get("Link") or ""), redirect.get("X-Xet-Hash")
     if not (link and digest and redirect.get("X-Linked-Size")) or urllib.parse.urlsplit(link[1])[:2] != host:
         return None
-    if os.environ.get("HF_HUB_DISABLE_XET", "").upper() in ("1", "ON", "YES", "TRUE"):
-        return None
     return (digest, link[1], headers) if _usable_xet() else None
+
+
+def file_url(repo, revision, path):
+    return f"{hub.HF}/{repo}/resolve/{urllib.parse.quote(revision)}/{urllib.parse.quote(path)}"
+
+
+def list_xet_files(repo, revision):
+    """Note how to read each of a repo's files from Xet, from its file list. Otherwise every file takes a request to
+    Hugging Face first, which is much of the time a small file takes. Without the list, the files are asked for one by one."""
+    _xet.files = {}
+    if "/" not in repo or not _usable_xet():  # an old name without an owner has no address for the token
+        return
+    auth_url, headers = f"{hub.HF}/api/models/{repo}/xet-read-token/{urllib.parse.quote(revision)}", hub.headers()
+    with contextlib.suppress(Exception):  # the list only saves requests
+        for f in hub.tree(repo, revision):
+            if f.get("xetHash"):
+                _xet.files[file_url(repo, revision, f["path"]), f.get("size")] = f["xetHash"], auth_url, headers
 
 
 _reading = set()  # the downloads running now
@@ -205,7 +223,7 @@ class Download:
     def __init__(self, url, headers, path, offset, size, connections):
         self.url, self.headers, self.path, self.at, self.size = url, headers, path, offset, size
         self.connections = connections
-        self._link = self._source = None  # the plain download link, and what hf_xet needs
+        self._link, self._source = None, _xet.files.get((url, size))  # the plain download link, and what hf_xet needs
         self._plain = time.monotonic() < _xet.resting_until  # which route is next
         self._asking = False
         self._progress()
@@ -257,7 +275,7 @@ class Download:
 
     def _route(self):
         """The bytes from here on, by the route that is next."""
-        if self._link is None:
+        if self._link is None and (self._plain or not self._source):
             self._asking = True
             answer = self._ask()
             self._asking = False
@@ -334,7 +352,7 @@ class Download:
         verdict = _verdict(error, self._asking, self._renewed)
         self._failures, self._got = self._failures + 1, 0
         delay = wait_for(error, self._failures - 1)
-        if self._source and self._link and verdict in (Verdict.ELSEWHERE, Verdict.WAIT):
+        if self._source and not self._asking and verdict in (Verdict.ELSEWHERE, Verdict.WAIT):
             if not self._plain:
                 self._xet_failed, _xet.resting_until = True, time.monotonic() + XET_REST
             self._plain = not self._plain

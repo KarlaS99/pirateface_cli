@@ -3,7 +3,6 @@
 import hashlib
 import threading
 import time
-import urllib.parse
 
 from pirateface.seed import hub
 from pirateface.work import hf_file
@@ -93,6 +92,6 @@ def open_file(
 ):
     """A Stream for one file. expected_size: the leased file size in bytes. A file of another size fails loudly
     instead of being hashed as if it were complete."""
-    url = f"{hub.HF}/{repo}/resolve/{urllib.parse.quote(revision)}/{urllib.parse.quote(path)}"
+    url = hf_file.file_url(repo, revision, path)
     chunks = iter(hf_file.Download(url, hub.headers(), path, offset, expected_size, connections))
     return Stream(chunks, path, on_read, on_end, rate_limiter, offset, sha)

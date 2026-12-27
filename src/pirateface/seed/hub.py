@@ -83,26 +83,26 @@ def _file(path, size, blob_id, sha256):
     return {"path": path, "size": size, "sha256": sha256 or None, "blobId": None if sha256 else blob_id}
 
 
-def _tree_listing(repo, sha):
+def tree(repo, sha):
+    """Every file of a commit, as Hugging Face's file list has it. One request for each 1,000 files and folders."""
     url = f"{HF}/api/models/{repo}/tree/{sha}?recursive=true"
-    files = []
     for _ in range(MAX_TREE_PAGES):
         link, items = _get(url)
         if not isinstance(items, list):
             raise TypeError("Hugging Face tree listing is not a list")
-        for item in items:
-            if item.get("type") != "file":
-                continue
-            path = item["path"]
-            if hidden(path):
-                continue
-            lfs = item.get("lfs")
-            files.append(_file(path, item.get("size"), item["oid"], lfs and lfs["oid"]))
-        next_url = _next_page(link, url)
-        if next_url is None:
-            return files
-        url = next_url
+        yield from (item for item in items if item.get("type") == "file")
+        url = _next_page(link, url)
+        if url is None:
+            return
     raise RuntimeError(f"Hugging Face tree listing for {repo} took more than {MAX_TREE_PAGES} pages")
+
+
+def _tree_listing(repo, sha):
+    return [
+        _file(item["path"], item.get("size"), item["oid"], item["lfs"]["oid"] if item.get("lfs") else None)
+        for item in tree(repo, sha)
+        if not hidden(item["path"])
+    ]
 
 
 def _files(repo, data):

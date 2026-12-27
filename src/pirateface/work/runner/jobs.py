@@ -242,6 +242,8 @@ def _process_job(
         plen = hybrid.piece_length(total)
         run.lane.publish("hashing", job["repoId"])
         saved = checkpoint.load_progress(job, plen, not flag("PF_NO_BLOCK_PROOFS"), run.name)
+        if len(job["files"]) - len(saved[0]) > 1:
+            hf_file.list_xet_files(job["repoId"], job["revision"])
         infohash, status, answer = _build_and_submit(run, job, total, saved)
     except (WorkUnreachable, Oversize):
         raise
