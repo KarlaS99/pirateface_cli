@@ -5,7 +5,7 @@ def flag(name):
     return os.environ.get(name, "") not in ("", "0")
 
 
-API = os.environ.get("PF_API", "https://pirateface.co")
+API = (os.environ.get("PF_API") or "https://pirateface.co").rstrip("/")
 MAX_UPLOAD_BYTES = 3_000_000  # the largest .torrent the site takes in an upload
 MAX_SUBMIT_BYTES = 8_000_000  # the largest /api/work/complete request body the site takes
 MAX_SUBMIT_FILES = 20_000  # the most files the site takes in an /api/work/complete manifest

@@ -76,13 +76,16 @@ def _get(url, timeout, limit=None, headers=None):
             return r.status, r.read(limit)
     except urllib.error.HTTPError as e:
         if _retryable_status(e.code):
+            with e:
+                pass
             raise Unreachable(f"could not reach {API}") from e
         error = e
     except Exception as e:  # http.client.HTTPException (truncated body, bad status line) is not an OSError
         raise Unreachable(f"could not reach {API}") from e
-    with contextlib.suppress(Exception):
-        return error.code, error.read(limit)
-    return error.code, b""
+    with error:
+        with contextlib.suppress(Exception):
+            return error.code, error.read(limit)
+        return error.code, b""
 
 
 def _get_json(path, timeout, key=None, parse=json.loads):
@@ -140,7 +143,9 @@ def post(key, path, data, timeout, content_type="application/json", parse=json.l
             f"{API}{path}", timeout, headers=headers, policy=NO_REDIRECTS, method="POST", data=data, parse=parse
         )
     except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.load(e)
-        except Exception:
-            return e.code, {"error": e.reason}
+        with e:
+            try:
+                body = json.load(e)
+            except Exception:
+                return e.code, {"error": e.reason}
+            return e.code, body if isinstance(body, dict) else {"error": str(body) if body is not None else e.reason}

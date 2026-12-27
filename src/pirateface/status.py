@@ -1,13 +1,13 @@
 """Local health and configuration summary for `pf status`."""
 
+import http.client
 import json
 import urllib.error
-import urllib.request
 from importlib.metadata import version
 from pathlib import Path
 
 from pirateface import config
-from pirateface._internal.http import user_agent
+from pirateface._internal.http import NO_REDIRECTS, open_request
 from pirateface._internal.key import read_key
 from pirateface.index import mirror
 
@@ -23,13 +23,13 @@ def register(sub):
 
 
 def _site_reachable(url, timeout=2.0):
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": user_agent()})
     try:
-        with urllib.request.urlopen(req, timeout=timeout):
+        with open_request(url, timeout, method="HEAD", policy=NO_REDIRECTS):
             return True
-    except urllib.error.HTTPError:
-        return True  # server responded
-    except (OSError, ValueError):
+    except urllib.error.HTTPError as e:
+        with e:
+            return True  # server responded
+    except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
@@ -59,7 +59,7 @@ def _fleet_summary(fleet_dir):
             "held_files": len(entries),
             "held_bytes": sum(int(e.get("size_bytes", 0)) for e in entries if isinstance(e, dict)),
         }
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return {"held_files": 0, "held_bytes": 0}
 
 

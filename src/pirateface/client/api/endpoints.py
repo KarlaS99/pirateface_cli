@@ -1,7 +1,7 @@
 """Per-route endpoint methods: the calls to the site's routes."""
 
-import contextlib
 import functools
+import http.client
 import json
 import re
 import ssl
@@ -11,6 +11,7 @@ import urllib.parse
 
 from pirateface._internal.http import NO_REDIRECTS
 from pirateface._internal.http import request_json as _http_request_json
+from pirateface._internal.http import retryable_status as _retryable_status
 from pirateface.client.api import transport as api_transport
 from pirateface.client.api.models import LicenseRequired, SiteAnswer, Status, Unreachable, Unreadable
 from pirateface.client.api.transport import (
@@ -139,7 +140,7 @@ def torrent_file(repo_id, quant=None, accept_terms=None):
         # A refused gate is reported as LicenseRequired, not as "no .torrent".
         raise LicenseRequired(answer.license_status or 403, answer.error, answer.terms_url)
     path = answer.entry.get("torrent") if answer.found else None
-    if not path:
+    if not isinstance(path, str) or not path:
         return None
     try:
         status, data = _authorized_get(
@@ -259,10 +260,14 @@ def rows_by_sha256(digests):
                 data=payload,
             )
         except urllib.error.HTTPError as e:
-            raise Unreadable(f"the site refused the lookup (HTTP {e.code})") from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            with e:
+                code = e.code
+            if _retryable_status(code):
+                raise Unreachable(f"could not reach {API} (HTTP {code})") from e
+            raise Unreadable(f"the site refused the lookup (HTTP {code})") from e
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
             raise Unreachable(f"could not reach {API} ({e})") from e
-        except json.JSONDecodeError as e:
+        except (ValueError, RecursionError) as e:
             raise Unreadable(f"the site's answer could not be read ({e})") from e
         if status != 200:
             raise Unreadable(f"the site answered HTTP {status}")
@@ -281,10 +286,16 @@ def rows_by_sha256(digests):
 
 def download(path, key=None):
     """A .torrent on the site (path as the API gives it), or None."""
+    if not isinstance(path, str) or not path or time.monotonic() < api_transport._down_until:
+        return None
     headers = {"Authorization": f"Bearer {key}"} if key else _key_headers()
-    with contextlib.suppress(Exception):
+    try:
         return _torrent(path, headers=headers)
-    return None
+    except Unreachable:
+        api_transport._mark_down()
+        return None
+    except Exception:
+        return None
 
 
 def trackers(key):
