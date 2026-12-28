@@ -199,6 +199,93 @@ class ResumeHeldTests(_HeldTorrent):
         self._run()
         self.assertNotIn(lt.torrent_status.checking_files, self._restart())
 
+    def test_a_finished_check_is_saved_while_pf_is_still_running(self):
+        self._check()
+        self.assertFalse(self.saved.exists())
+        self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 1)
+        if os.name == "posix":
+            self.assertEqual(self.saved.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 0)  # already on disk
+        self.assertNotIn(lt.torrent_status.checking_files, self._restart())
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs file permissions")
+    def test_an_unreadable_file_is_checked_again(self):
+        self._save()
+        self.target.chmod(0)
+        try:
+            atp = lt.add_torrent_params()
+            atp.ti = lt.torrent_info(self.data)
+            self.assertIsNone(resume.attach_resume(atp, self.fleet, self.ih))
+        finally:
+            self.target.chmod(0o600)
+
+    def test_save_checked_reports_outside_the_lock(self):
+        self._check()
+        locked = []
+        with mock.patch.object(resume.ui, "say", lambda _line: locked.append(resume._save_lock.locked())):
+            self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 1)
+        self.assertEqual(locked, [False])
+
+    def test_a_failed_save_is_reported_outside_the_lock_and_retried(self):
+        self._check()
+        attempts, locked = [], []
+
+        def fail(*_args):
+            attempts.append(1)
+            raise OSError("no space left on device")
+
+        def report(*_args, **_kwargs):
+            locked.append(resume._save_lock.locked())
+
+        with mock.patch.object(resume, "_save_one", fail), mock.patch.object(resume, "print", report, create=True):
+            self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 0)
+            self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 0)
+        self.assertEqual(attempts, [1, 1])
+        self.assertEqual(locked, [False, False])
+
+    def test_an_over_cap_save_is_not_retried(self):
+        self._check()
+        attempts = []
+
+        def fail(*_args):
+            attempts.append(1)
+            raise resume._OverCapError("too big")
+
+        with mock.patch.object(resume, "_save_one", fail), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 0)
+            self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 0)
+        self.assertEqual(attempts, [1])
+
+    def test_forget_drops_the_saved_record(self):
+        self._check()
+        self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 1)
+        self.assertIn((self.fleet, self.ih), resume._saved_record)
+        resume.forget(self.fleet, self.ih)
+        self.assertNotIn((self.fleet, self.ih), resume._saved_record)
+
+    def test_a_change_after_that_save_is_not_kept(self):
+        self._check()
+        self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 1)
+        self._change()
+        self.assertEqual(save_resume(self.fleet, self.held, self.handles), 0)
+        self.assertFalse(self.saved.exists())
+
+    def test_a_changed_file_is_not_flushed_to_disk(self):
+        self._check()
+        self.assertEqual(resume.save_checked(self.fleet, self.held, self.handles), 1)
+        self._change()
+        calls = []
+        real = alerts.resume_data
+
+        def counted(handle, **kwargs):
+            calls.append(1)
+            return real(handle, **kwargs)
+
+        with mock.patch.object(alerts, "resume_data", counted):
+            self.assertEqual(save_resume(self.fleet, self.held, self.handles), 0)
+        self.assertEqual(calls, [])
+        self.assertFalse(self.saved.exists())
+
     @unittest.skipUnless(os.name == "posix", "SIGTERM ends the process on Windows")
     def test_sigterm_saves_and_then_ends_the_process(self):
         ended = []
