@@ -332,10 +332,14 @@ def _seed(args, fleet_dir, held, client, stats, node, name, builder):
             print(f"[pirateface] smart-seed: files already in {fleet_dir} stay and are seeded: {len(held.entries)}")
         if stats:
             stats.phase("waiting")
+        builder.end_when_drained = not held.entries  # held files stay as long as they are seeded: none arrive
         while True:  # no plan is asked for, so none can fetch or evict anything
             with contextlib.suppress(OSError):
                 builder.keeper.room()  # drops what is gone or damaged: a node that takes no jobs checks nothing else
             builder.wait(POLL_SECONDS)
+            if _drained_with_nothing_to_seed(builder, held):
+                print("[pirateface] smart-seed: drained, and nothing is held here to seed: stopping")
+                return
     current = _first_plan(args, held, stats, node, name, builder)
     plan_box["plan"] = current
     ui.aligned(
@@ -348,6 +352,13 @@ def _seed(args, fleet_dir, held, client, stats, node, name, builder):
         ]
     )
     _loop(args, fleet_dir, held, current, client, live, plan_box, stats, node, name, builder)
+
+
+def _drained_with_nothing_to_seed(builder, held):
+    """A build-only worker ends once drained, as pf work does, so a supervisor can start it again (on a new version,
+    with new flags). One that still holds files from an earlier run goes on seeding them, as a node with a budget
+    does after a drain."""
+    return builder.drained and not held.entries
 
 
 def _first_plan(args, held, stats, node, name, builder):

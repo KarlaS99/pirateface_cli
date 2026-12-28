@@ -145,7 +145,7 @@ With `--once`, errors that normally trigger `retrying` end the run as `failed`. 
 - A second node with a budget needs its own `--dir PATH`, because it uses that much more disk space.
 - `--hashing-threads N` (or `PF_HASHING_THREADS`) and `--connections N` apply to these builds. The defaults are one file at a time and 4 connections to Xet. Connections can be 1 to 8; the plain download link always uses one. A single large file still uses one hashing thread.
 - Without `--build` nothing is built, and models built earlier stay and are seeded.
-- The startup line names the worker. `pf work --drain --name NAME` stops its builds and leaves the seeding running.
+- The startup line names the worker. `pf work --drain --name NAME` stops its builds and leaves the seeding running. A build-only worker that holds no files ends once drained, as `pf work` does, so a supervisor can start it again.
 
 ## What Smart Seeding is doing
 

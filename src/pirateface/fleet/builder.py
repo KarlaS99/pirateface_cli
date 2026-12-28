@@ -93,6 +93,8 @@ class Builder:
         self.locked = getattr(args, "name_locked", False)  # the runner holds the checkpoint's lock already
         self.claims = contextlib.ExitStack()
         self.requested = None  # says whether a drain was requested, once this lane's checkpoint is locked
+        self.drained = False  # a drain was requested and no job or submission is left
+        self.end_when_drained = False  # wait() returns once drained, instead of sleeping out the interval
         self.loop = None  # None: read the saved lease first
         self.leased = None  # the job whose lease may still be open
         self.hold_until = time.monotonic() + HOLD_SECONDS
@@ -179,7 +181,8 @@ class Builder:
         return max(space - staged, 0) if time.monotonic() < self.hold_until and space > api.MAX_TORRENT_BYTES else 0
 
     def wait(self, seconds):
-        """Take jobs until the next plan check is due. A build that is running is finished first."""
+        """Take jobs until the next plan check is due. A build that is running is finished first. With
+        end_when_drained it returns as soon as a drain has taken effect."""
         due = time.monotonic() + seconds
         while (now := time.monotonic()) < due:
             pending = None
@@ -191,6 +194,8 @@ class Builder:
                     self._say(f"[pirateface] smart-seed: no more builds until the next plan check: {e}", sys.stderr)
                 now = time.monotonic()
                 self.ready = max(due, now) if pause is None else now + pause
+                if self.end_when_drained and self.drained:
+                    return
             nap = max(min(self.ready, due) - now, 0)
             with submission_wait(self.key, pending, self.name, self._post):
                 if self.requested is None or self.requested():
@@ -205,6 +210,7 @@ class Builder:
             return None, None
         pending = self.loop.pending
         if not pending and self.requested():
+            self.drained = True
             self._say("Drained. No new job will be claimed.")
             return None, None
         room = self.keeper.space()[1] - api.MAX_TORRENT_BYTES  # the .torrent is saved beside the files
