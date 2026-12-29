@@ -79,7 +79,7 @@ pf status                  # local hook settings, site reachability, cache usage
 
 After the first successful `pf download` or magnet seed on a machine, one line asks for a star. Set `PF_NO_STAR_HINT=1` or `PF_QUIET=1` to suppress it.
 
-`pf work` is deprecated in favor of `pf seed --build` (or `pf seed --budget SIZE --build` to also keep and seed what it builds). It still works for now, including `--once`, `--drain`, `--status`, `--allowance` and `--log-json`.
+`pf work` is deprecated in favor of `pf seed --build` (or `pf seed --budget SIZE --build` to also keep and seed what it builds). It still works for now, including `--once`, `--drain`, `--status`, `--allowance` and `--log-json`. `pf seed --status` and `pf seed --build --log-json` (also on `pf smart-seed`) replace its local worker status and event output.
 
 `pf work` streams queued models from Hugging Face into memory and builds their torrents without saving model bytes to disk. By default it processes one file at a time, saving completed pieces and the unfinished file's SHA-256 state every few seconds. Without the native hasher it saves progress at file boundaries. A job whose file list would make a `.torrent` over the 3 MB upload limit is given back before any file is hashed.
 
@@ -100,14 +100,18 @@ Run `pf <command> --help` for every flag.
 ### Monitor a worker
 
 ```bash
-pf work --name box-1 --log-json   # write JSON events to stdout and human messages to stderr
-pf work --status                  # run in another terminal to see local workers
-pf work --status --name box-1 --json
+pf seed --build --name box-1 --log-json   # write JSON events to stdout and human messages to stderr
+pf seed --status                  # run in another terminal to see local Smart Seeding nodes and build workers
+pf seed --status --name box-1 --json
 ```
 
-`--status` reads the local checkpoint directory without an account key or network access. Use `--name` to select one worker. A stopped worker keeps its last snapshot.
+`pf smart-seed --status` and `pf smart-seed --build --log-json` work the same way. `pf work --status` and `pf work --log-json` are still available on the deprecated command.
 
-`--status --json` prints `{"schema": 1, "lanes": [...]}`. Each item describes one worker. The `active` field tells you whether that run still holds its lock. `--log-json` writes one event per line to stdout, with `"schema": 1` on every event. Human output goes to stderr. Both formats omit account keys, lease IDs and server messages.
+`--status` reads the local checkpoint directory without an account key or network access. It lists local Smart Seeding nodes, including download-only `pf seed --budget SIZE` runs without `--build`, and build workers. Use `--name` to select one worker or node. A stopped worker or node keeps its last snapshot.
+
+`--status --json` prints `{"schema": 1, "lanes": [...], "seeders": [...]}`. `lanes` describes build workers and `seeders` describes local Smart Seeding nodes; `pf work --status --json` still prints only `lanes`. Each item's `active` field tells you whether that run still holds its lock. `--log-json` requires `--build` and writes one event per line to stdout, with `"schema": 1` on every event. Human output goes to stderr. Both formats omit account keys, lease IDs and server messages.
+
+Smart Seeding node snapshots carry `name`, `phase`, `budget_bytes`, `held_bytes`, `torrents`, `peers`, `upload_Bps`, `download_Bps` and `updated_at`. They are refreshed about every ten seconds and on phase changes.
 
 Status rows and events share these fields:
 
