@@ -25,6 +25,9 @@ from pirateface.work.resumable_hash import ResumableSHA256
 _PROOF_FIELDS_ALLOWANCE = 256
 
 SAVE_BYTES = 64 << 20  # finished files a killed job may have to read again
+# Up to this size an interrupted file is read again from its start: hashlib uses the CPU's SHA instructions, and
+# the resumable hash does not. Larger files keep piece checkpoints.
+RESTART_BYTES = 20 * 10**9
 
 
 def _submission_size(job, files, torrent_size):
@@ -142,8 +145,8 @@ def build(
     threads=1,
     keep=None,
 ):
-    """Stream a job with piece checkpoints or file-boundary checkpoints. keep: a keep.Keeper that also writes the
-    files to disk (pf work --seed)."""
+    """Stream a job with file-boundary checkpoints, and piece checkpoints inside files over RESTART_BYTES. keep: a
+    keep.Keeper that also writes the files to disk (pf work --seed)."""
     repo, revision = job["repoId"], job["revision"]
     torrent_name, files = plan(repo, revision, job["files"])
     job = {**job, "files": files}
@@ -226,6 +229,8 @@ def build(
         nonlocal partial, last_piece_save
         if offset >= sizes[path]:
             return  # the finished-file checkpoint follows; avoid an EOF Range request
+        if not isinstance(stream.sha, ResumableSHA256):
+            return  # hashlib cannot save its state: this file starts again
         partial = {
             "path": path,
             "offset": offset,
@@ -241,15 +246,12 @@ def build(
             checkpoint.save_files(job, plen, have_proofs, done, name, partial=partial)
 
     def opener(path):
-        if not piece_checkpoints:
-            return source.open_file(
-                repo, revision, path, on_read, on_end, rate_limiter, expected_size=sizes[path], connections=connections
-            )
-        if partial and partial["path"] == path:
+        offset, sha = 0, None  # None: hashlib
+        if partial and partial["path"] == path:  # of any size: an older pf saved them for small files too
             offset = partial["offset"]
             sha = ResumableSHA256.restore(bytes.fromhex(partial["sha256"]), offset)
-        else:
-            offset, sha = 0, ResumableSHA256()
+        elif piece_checkpoints and sizes[path] > RESTART_BYTES:
+            sha = ResumableSHA256()
         return source.open_file(
             repo, revision, path, on_read, on_end, rate_limiter, offset, sha, sizes[path], connections=connections
         )

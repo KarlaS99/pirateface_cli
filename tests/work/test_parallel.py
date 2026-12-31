@@ -111,7 +111,11 @@ class ParallelWork(unittest.TestCase):
             if kwargs.get("partial"):
                 raise KeyboardInterrupt
 
-        with patch.object(checkpoint, "save_files", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+        with (
+            patch.object(build, "RESTART_BYTES", 0),  # as an older pf, which saved a partial for any size
+            patch.object(checkpoint, "save_files", side_effect=interrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
             self.build("resume", 1)
         self.open.reset_mock()
         self.assertEqual(self.build("resume", 3), expected)

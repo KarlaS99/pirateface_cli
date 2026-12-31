@@ -87,8 +87,9 @@ def _consent(seeding=False):
     print(f"""
 ==> pf work: you build the torrent for one queued model at a time. Its files are streamed from
     Hugging Face {kept}. Their hashes and progress are saved
-    in a private checkpoint so an interrupted run can resume. Parallel jobs and jobs without resumable
-    hashing save progress at file boundaries. Checkpoints have no size limit.
+    in a private checkpoint so an interrupted run can resume. Progress is saved at file boundaries, and
+    also inside very large files except in parallel jobs and jobs without resumable hashing.
+    Checkpoints have no size limit.
     Block proofs may also use a temporary file. The torrent is listed on Pirate Face under your
     account. Verified work earns points: see {API}/how-it-works.
     Terms: {API}/terms#model-torrent-submissions""")
