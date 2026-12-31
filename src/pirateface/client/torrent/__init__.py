@@ -16,6 +16,7 @@ from pirateface.client.files import NotInTorrent, Unavailable, Unsafe, _file_ind
 from pirateface.client.torrent import per_file
 from pirateface.client.torrent.handle import _handle, _revive_if_finished
 from pirateface.client.torrent.helpers import _pieces_for
+from pirateface.client.torrent.meta import cache_torrent_file
 from pirateface.client.torrent.session import _cleanup
 from pirateface.client.torrent.state import _active, _idle_cv, _lock, _setup_lock, _wanted
 from pirateface.client.torrent.stats import _wait_for_download
@@ -25,6 +26,7 @@ __all__ = [
     "Unavailable",
     "Unsafe",
     "_cleanup",
+    "cache_torrent_file",
     "fetch_file",
     "files_in",
     "real_files",

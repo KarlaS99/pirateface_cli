@@ -13,23 +13,21 @@ from pirateface.client.torrent.session import _get_session
 from pirateface.client.torrent.state import CACHE_DIR, _remember
 
 
-def _torrent_params(repo_id, magnet, resume, cache_list=True, accept_terms=None):
-    """(params, saved): add_torrent params with the cached file list and any resume data folded in, and
-    the .torrent path the file list is cached to (a magnet alone needs a live peer to get it).
+def _saved_path(atp):
+    """The .torrent path the file list is cached to."""
+    return CACHE_DIR / "torrents" / f"{atp.info_hashes.v1}.torrent"
 
-    cache_list is False when the caller supplied the magnet: the site it would ask is exactly what may be
-    unreachable on that path, and the magnet is authoritative. accept_terms is sent on the .torrent
-    fetch when the site gates it on terms acceptance.
-    """
+
+def _torrent_params(magnet, resume):
+    """(params, saved): add_torrent params with the cached file list and any resume data folded in, and
+    the .torrent path the file list is cached to (a magnet alone needs a live peer to get it)."""
     atp = lt.parse_magnet_uri(magnet)
     # Clear BEP 53 select-only priorities so default_dont_download holds until _check_listing() passes.
     atp.file_priorities = []
     infohash = str(atp.info_hashes.v1) if atp.info_hashes.has_v1() else str(atp.info_hashes.v2)
     atp.save_path = str(staging.stage_dir(CACHE_DIR) / infohash)
     atp.flags |= lt.torrent_flags.default_dont_download
-    saved = CACHE_DIR / "torrents" / f"{atp.info_hashes.v1}.torrent"
-    if not saved.exists() and cache_list:
-        _save_torrent_file(repo_id, saved, str(atp.info_hashes.v1), accept_terms=accept_terms)
+    saved = _saved_path(atp)
     if saved.exists():
         try:
             atp.ti = lt.torrent_info(str(saved))
@@ -66,7 +64,14 @@ def _cache_file_list(saved, h):
         write_bytes(saved, lt.bencode({"info": lt.bdecode(h.torrent_file().info_section())}))
 
 
-def _save_torrent_file(repo_id, saved, infohash, accept_terms=None):
+def cache_torrent_file(repo_id, magnet, accept_terms=None):
+    """Cache the site's .torrent for the magnet, so its file list needs no peer. Only for a magnet the site has
+    just given: with any other, the site may be exactly what cannot be reached. accept_terms is sent on the
+    .torrent fetch when the site gates it on terms acceptance."""
+    atp = lt.parse_magnet_uri(magnet)
+    saved = _saved_path(atp)
+    if saved.exists():
+        return
     try:
         data = api.torrent_file(repo_id, accept_terms=accept_terms)
     except api.Unreachable:
@@ -81,5 +86,5 @@ def _save_torrent_file(repo_id, saved, infohash, accept_terms=None):
         # A .torrent the site sent that libtorrent can't parse shouldn't take the repo off the
         # swarm: the magnet still works and the file list can come from peers.
         return
-    if str(ti.info_hashes().v1) == infohash:
+    if ti.info_hashes().v1 == atp.info_hashes.v1:
         write_bytes(saved, data)

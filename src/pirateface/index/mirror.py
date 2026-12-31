@@ -132,9 +132,11 @@ def published():
 
 
 def _remote_magnet():
-    """The build to join: the site's, else the magnet from the last sync, else the one in the package."""
+    """The build to join: the site's, else the magnet from the last sync, else the one in the package.
+    The site's comes with its .torrent, so the file list does not have to wait for a peer."""
     found = published()
     if found:
+        torrent.cache_torrent_file(INDEX_REPO, found[0])
         return found[0]
     return state().get("magnet") or BOOTSTRAP_MAGNET
 
